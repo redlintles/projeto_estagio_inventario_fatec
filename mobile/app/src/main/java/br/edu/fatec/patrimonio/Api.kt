@@ -6,14 +6,26 @@ import java.net.URL
 import java.util.UUID
 import org.json.JSONObject
 
-class ApiFailure(val status: Int, val response: String) :
-  Exception(
+/**
+ * Erro devolvido pela API. `message` é o texto para o usuário e `details`, o texto técnico (código
+ * do erro, exceção, endereço) exibido no botão "Detalhes".
+ */
+class ApiFailure private constructor(val status: Int, val response: String, parsed: FriendlyError) :
+  Exception(parsed.message) {
+  constructor(
+    status: Int,
+    response: String,
+  ) : this(status, response, parseApiError(status, response))
+
+  val details: String = parsed.details
+  /** Código curto (ex.: E-1A2B3C4D) para localizar o caso no log do servidor. */
+  val requestId: String =
     try {
-      JSONObject(response).optString("message", response)
+      JSONObject(response).optString("requestId")
     } catch (_: Exception) {
-      response
+      ""
     }
-  )
+}
 
 class Api(session: Session, serverUrl: String = session.apiUrl) {
   private val baseUrl = normalizeApiUrl(serverUrl)
@@ -37,7 +49,7 @@ class Api(session: Session, serverUrl: String = session.apiUrl) {
       val text =
         (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use {
           it.readText()
-        } ?: "Falha de comunicação"
+        } ?: ""
       if (code !in 200..299) throw ApiFailure(code, text)
       return text
     } finally {
@@ -73,7 +85,7 @@ class Api(session: Session, serverUrl: String = session.apiUrl) {
       if (conn.responseCode !in 200..299)
         throw ApiFailure(
           conn.responseCode,
-          conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "Erro ao enviar foto",
+          conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "",
         )
     } finally {
       conn.disconnect()

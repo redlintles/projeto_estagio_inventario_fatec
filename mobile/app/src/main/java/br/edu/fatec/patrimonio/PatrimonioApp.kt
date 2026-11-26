@@ -1,11 +1,14 @@
 package br.edu.fatec.patrimonio
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -15,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -39,6 +43,15 @@ fun PatrimonioApp() {
   var email by remember { mutableStateOf("") }
   var password by remember { mutableStateOf("") }
   var message by remember { mutableStateOf("") }
+  // Detalhes técnicos da última falha, associados ao texto exibido: se outra
+  // mensagem substituir a do erro, o botão "Detalhes" some sozinho.
+  var messageDetails by remember { mutableStateOf("" to "") }
+  var showDetails by remember { mutableStateOf(false) }
+  fun showError(e: Throwable, fallback: String = "") {
+    val friendly = friendlyError(e, fallback)
+    message = friendly.message
+    messageDetails = friendly.message to friendly.details
+  }
   var busy by remember { mutableStateOf(false) }
   var tab by rememberSaveable {
     mutableStateOf(
@@ -112,7 +125,7 @@ fun PatrimonioApp() {
             } else file.delete()
           } catch (e: Exception) {
             file.delete()
-            message = e.message ?: "Não foi possível preparar a foto."
+            showError(e, "Não foi possível preparar a foto. Tire a foto novamente.")
           } finally {
             busy = false
           }
@@ -135,7 +148,7 @@ fun PatrimonioApp() {
       try {
         block()
       } catch (e: Exception) {
-        message = e.message ?: "Falha de comunicação. Os registros locais foram preservados."
+        showError(e, "Falha de comunicação. Os registros locais foram preservados.")
       } finally {
         busy = false
         refresh++
@@ -586,9 +599,50 @@ fun PatrimonioApp() {
               modifier = Modifier.weight(1f).padding(vertical = 10.dp),
               style = MaterialTheme.typography.bodyMedium,
             )
+            if (messageDetails.first == message && messageDetails.second.isNotBlank())
+              TextButton(onClick = { showDetails = true }) { Text("Detalhes") }
             TextButton(onClick = { message = "" }) { Text("Fechar") }
           }
         }
+      if (showDetails && messageDetails.first == message)
+        AlertDialog(
+          onDismissRequest = { showDetails = false },
+          title = { Text("Detalhes técnicos") },
+          text = {
+            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+              Text(
+                "Informações para o responsável pelo sistema. Ao relatar o problema, envie este texto.",
+                style = MaterialTheme.typography.bodySmall,
+              )
+              Spacer(Modifier.height(8.dp))
+              SelectionContainer {
+                Text(
+                  messageDetails.second,
+                  fontFamily = FontFamily.Monospace,
+                  style = MaterialTheme.typography.bodySmall,
+                )
+              }
+            }
+          },
+          confirmButton = {
+            TextButton(
+              onClick = {
+                context
+                  .getSystemService(ClipboardManager::class.java)
+                  ?.setPrimaryClip(
+                    ClipData.newPlainText(
+                      "Detalhes do erro",
+                      "${messageDetails.first}\n\n${messageDetails.second}",
+                    )
+                  )
+                showDetails = false
+              }
+            ) {
+              Text("Copiar")
+            }
+          },
+          dismissButton = { TextButton(onClick = { showDetails = false }) { Text("Fechar") } },
+        )
       Column(
         Modifier.weight(1f).verticalScroll(contentScroll).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -1001,7 +1055,8 @@ fun PatrimonioApp() {
                         session.can("inventories.manage") &&
                         canCollect(asset.optString("status"))
                     ) {
-                      val registeredLocation = asset.optString("locationId").takeIf { it.isNotBlank() && it != "null" }
+                      val registeredLocation =
+                        asset.optString("locationId").takeIf { it.isNotBlank() && it != "null" }
                       val room = locations.find { it.optString("id") == locationId }
                       when {
                         registeredLocation == null ->
@@ -1013,8 +1068,10 @@ fun PatrimonioApp() {
                             "Este bem está registrado em ${locations.find { it.optString("id") == registeredLocation }?.let { locationLabel(it, units) } ?: "outra localização"}. Confirmar a conferência move o cadastro para esta sala; escolha Localização incorreta se ele não deveria estar aqui."
                           )
                       }
-                      val assetUnit = asset.optString("unitId").takeIf { it.isNotBlank() && it != "null" }
-                      val roomUnit = room?.optString("unitId")?.takeIf { it.isNotBlank() && it != "null" }
+                      val assetUnit =
+                        asset.optString("unitId").takeIf { it.isNotBlank() && it != "null" }
+                      val roomUnit =
+                        room?.optString("unitId")?.takeIf { it.isNotBlank() && it != "null" }
                       if (assetUnit != null && roomUnit != null && assetUnit != roomUnit)
                         Text(
                           "Atenção: o bem pertence à unidade ${units.find { it.optString("id") == assetUnit }?.optString("name") ?: "cadastrada"}, mas esta sala é da unidade ${units.find { it.optString("id") == roomUnit }?.optString("name") ?: "cadastrada"}. Confira antes de confirmar.",

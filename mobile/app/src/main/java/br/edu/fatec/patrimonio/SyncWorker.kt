@@ -147,7 +147,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
               store.state(
                 op.id,
                 if (photoStage) "PHOTO_PENDING" else "PENDING",
-                e.message ?: "Envio temporariamente indisponível.",
+                withCode(
+                  e,
+                  "O servidor está temporariamente indisponível; o envio será tentado de novo automaticamente.",
+                ),
                 eventId,
               )
               retry = true
@@ -156,15 +159,18 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 op.id,
                 failureState(photoStage, decision),
                 if (decision == SyncDecision.BLOCKED)
-                  "Permissão insuficiente. Solicite ao administrador a tarefa necessária. ${e.message}"
-                else e.message ?: "Revise os dados.",
+                  withCode(
+                    e,
+                    "Sua conta não tem permissão para enviar este registro. Peça ao administrador para liberar a tarefa necessária.",
+                  )
+                else withCode(e, "O servidor recusou este registro. Revise os dados no portal."),
                 eventId,
               )
           } catch (e: java.io.IOException) {
             store.state(
               op.id,
               if (photoStage) "PHOTO_PENDING" else "PENDING",
-              "Sem comunicação com o servidor; envio preservado.",
+              "Sem comunicação com o servidor. O envio foi preservado e será tentado de novo automaticamente quando houver conexão.",
               eventId,
             )
             retry = true
@@ -200,4 +206,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
       )
     }
   }
+}
+
+/** Mensagem da API com o código do erro, para o suporte localizar o caso no log. */
+private fun withCode(e: ApiFailure, fallback: String): String {
+  val text = e.message?.takeIf { it.isNotBlank() } ?: fallback
+  return if (e.requestId.isBlank()) text else "$text (código ${e.requestId})"
 }
