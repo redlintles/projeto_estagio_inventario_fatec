@@ -1,12 +1,23 @@
 import { BadRequestException } from "@nestjs/common";
 import { z } from "zod";
+import { describeValidation } from "./error-text";
 export function parse<T>(schema: z.ZodType<T>, body: unknown): T {
-  const result = schema.safeParse(body);
-  if (!result.success)
+  // reportInput só é usado para saber se o campo veio vazio; o valor recebido
+  // nunca volta na resposta (pode conter senha ou dados pessoais).
+  const result = schema.safeParse(body, { reportInput: true });
+  if (!result.success) {
+    const { message, fields } = describeValidation(result.error.issues);
     throw new BadRequestException({
-      message: "Dados inválidos.",
-      errors: result.error.flatten(),
+      message,
+      code: "VALIDATION_FAILED",
+      fields: fields.map(({ field, label, problem }) => ({
+        field,
+        label,
+        problem,
+      })),
+      technical: fields.map((f) => `${f.field}: ${f.code}`).join("; "),
     });
+  }
   return result.data;
 }
 export const uuid = z.uuid();

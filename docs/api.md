@@ -111,9 +111,47 @@ Reenvie o mesmo UUID e payload para obter o resultado já aplicado. Mudar o payl
 - 403: perfil sem permissão.
 - 404: identificador não encontrado.
 - 409: duplicidade, versão antiga ou transição incompatível. Revisar estado atual.
+- 413: arquivo ou corpo acima do limite.
+- 429: excesso de tentativas de login.
 - 500: falha interna, sem expor SQL ou credenciais ao cliente.
+- 503: servidor ocupado, consulta interrompida por tempo ou banco indisponível.
 
-Sempre confira o código HTTP. Mensagens são voltadas ao operador; o cliente não deve identificar tipos de erro por comparar textos.
+Todo erro segue o mesmo formato (`src/errors.ts`):
+
+```json
+{
+  "statusCode": 409,
+  "code": "CONFLICT",
+  "message": "Este ativo já foi conferido neste inventário. A primeira conferência foi mantida; para corrigir, registre uma divergência.",
+  "requestId": "E-1A2B3C4D",
+  "fields": [
+    {
+      "field": "value",
+      "label": "Valor",
+      "problem": "é obrigatório e não foi informado"
+    }
+  ],
+  "details": {
+    "requestId": "E-1A2B3C4D",
+    "timestamp": "2026-11-26T01:00:00.000Z",
+    "method": "POST",
+    "path": "/api/inventories/…/scans",
+    "status": 409,
+    "code": "CONFLICT",
+    "exception": "ConflictException",
+    "technicalMessage": "ConflictException: …",
+    "database": { "sqlState": "23505", "constraint": "assets_patrimony_key" },
+    "stack": ["…"]
+  }
+}
+```
+
+- `message` é o texto para o usuário: diz o que aconteceu, por quê e o que fazer.
+- `fields` só aparece em erros de validação (`code` = `VALIDATION_FAILED`).
+- `details` é exibido pelo botão **Detalhes** no portal e no app. `database` só aparece em falhas do PostgreSQL; `stack` só fora de produção (`NODE_ENV` ≠ `production`) e só em erros 5xx. A resposta nunca inclui o corpo recebido, a query string, senhas, tokens ou parâmetros de SQL.
+- `requestId` também vai no cabeçalho `X-Request-Id` e aparece no log do servidor (`[E-1A2B3C4D] POST /api/... → 409 CONFLICT: ...`); 5xx são registrados com a pilha completa.
+
+Sempre confira o código HTTP ou `code`. Mensagens são voltadas ao operador; o cliente não deve identificar tipos de erro por comparar textos.
 
 ## Paginação e foto idempotente
 

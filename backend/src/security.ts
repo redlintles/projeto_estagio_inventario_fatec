@@ -1,5 +1,6 @@
 import { INestApplication } from "@nestjs/common";
 import { Request, Response, NextFunction, json, urlencoded } from "express";
+import { sendError } from "./errors";
 export function secureHttp(app: INestApplication) {
   const server = app.getHttpAdapter().getInstance();
   server.disable("x-powered-by");
@@ -24,19 +25,16 @@ export function secureHttp(app: INestApplication) {
   app.use(
     (
       error: unknown,
-      _request: Request,
+      request: Request,
       response: Response,
       next: NextFunction,
     ) => {
       const errorType = (error as { type?: string })?.type;
-      if (errorType === "entity.parse.failed")
-        return response
-          .status(400)
-          .json({ message: "JSON inválido. Confira os dados enviados." });
-      if (errorType === "entity.too.large")
-        return response
-          .status(413)
-          .json({ message: "Corpo da requisição excede o limite." });
+      if (
+        errorType === "entity.parse.failed" ||
+        errorType === "entity.too.large"
+      )
+        return sendError(error, request, response);
       next(error);
     },
   );
