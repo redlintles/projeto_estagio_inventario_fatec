@@ -1,9 +1,9 @@
 package br.edu.fatec.patrimonio
 
 /**
- * O denominador é o snapshot inicial, nunca o cadastro mutável da sala.
- * `added` reúne bens lidos que não estavam na lista esperada: em um inventário inicial (sala sem
- * bens com localização registrada) todas as leituras caem aqui e passam a vincular o bem à sala.
+ * O denominador é o snapshot inicial, nunca o cadastro mutável da sala. `added` reúne bens lidos
+ * que não estavam na lista esperada: em um inventário inicial (sala sem bens com localização
+ * registrada) todas as leituras caem aqui e passam a vincular o bem à sala.
  */
 data class InventoryProgress(
   val expected: Set<String>,
