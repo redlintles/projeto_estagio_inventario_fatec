@@ -1,5 +1,7 @@
 import React from "react";
 import { request } from "../api";
+import { ErrorNotice } from "../components/ErrorNotice";
+import type { ErrorValue } from "../errors";
 type Event = {
   revision: number;
   action: string;
@@ -19,7 +21,7 @@ export function BatchHistoryVersions({
   const [open, setOpen] = React.useState(false),
     [events, setEvents] = React.useState<Event[]>([]),
     [loading, setLoading] = React.useState(false),
-    [error, setError] = React.useState("");
+    [error, setError] = React.useState<ErrorValue>("");
   React.useEffect(() => {
     if (!open) return;
     let active = true;
@@ -30,7 +32,7 @@ export function BatchHistoryVersions({
         if (active) setEvents(rows);
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (active) setError(e);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -46,7 +48,10 @@ export function BatchHistoryVersions({
         (loading ? (
           <p role="status">Carregando versões…</p>
         ) : error ? (
-          <p role="alert">{error} Feche e reabra para tentar novamente.</p>
+          <ErrorNotice
+            error={error}
+            suffix="Feche e reabra para tentar novamente."
+          />
         ) : (
           events.map((event) => (
             <p key={event.revision}>

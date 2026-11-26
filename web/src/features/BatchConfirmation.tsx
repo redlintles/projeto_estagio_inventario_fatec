@@ -1,4 +1,6 @@
 import React from "react";
+import { ErrorNotice } from "../components/ErrorNotice";
+import type { ErrorValue } from "../errors";
 export function BatchConfirmation({
   title,
   confirmLabel,
@@ -11,7 +13,7 @@ export function BatchConfirmation({
   title: string;
   confirmLabel: string;
   busy: boolean;
-  error: string;
+  error: ErrorValue;
   onCancel: () => void;
   onConfirm: () => void;
   children: React.ReactNode;
@@ -45,11 +47,7 @@ export function BatchConfirmation({
         <p className="batch-confirmation-eyebrow">Alteração em lote</p>
         <h2 id="batch-confirmation-title">{title}</h2>
         <div id="batch-confirmation-description">{children}</div>
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
+        <ErrorNotice error={error} />
         {busy && <p role="status">Processando a operação. Aguarde…</p>}
         <div className="batch-confirmation-actions">
           <button

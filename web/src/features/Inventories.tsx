@@ -129,7 +129,9 @@ export function Inventories({ state }: { state: AppState }) {
                             (a) => a.patrimony === b.patrimony,
                           );
                           if (!asset)
-                            throw new Error("Patrimônio não encontrado.");
+                            throw new Error(
+                              `Nenhum ativo com o patrimônio "${b.patrimony}" foi encontrado no cadastro. Confira o número na etiqueta ou registre uma divergência de etiqueta.`,
+                            );
                           await A.request(
                             `inventories/${inventory.id}/scans`,
                             token,

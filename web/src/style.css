@@ -886,3 +886,48 @@ summary {
   color: #798c96;
   white-space: nowrap;
 }
+.error-notice-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.error-notice-message {
+  flex: 1;
+  line-height: 1.45;
+}
+.error-notice-id {
+  color: #8a3a31;
+  white-space: nowrap;
+}
+.error-notice button.error-details-toggle,
+.error-notice button.error-details-copy {
+  flex: none;
+  padding: 4px 10px;
+  font-size: 12px;
+  background: transparent;
+  color: #b04439;
+  border: 1px solid #e3b2ac;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.error-notice button.error-details-toggle:hover,
+.error-notice button.error-details-copy:hover {
+  background: #fde3df;
+}
+.error-details {
+  margin-top: 10px;
+}
+.error-details pre {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  max-height: 260px;
+  overflow: auto;
+  background: #fff;
+  color: #3d3d3d;
+  border: 1px solid #f0d2cd;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

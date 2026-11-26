@@ -17,6 +17,7 @@ import { Settings } from "./features/Settings";
 import { Reports } from "./features/Reports";
 import { Audit } from "./features/Audit";
 import { Help } from "./features/Help";
+import { ErrorNotice } from "./components/ErrorNotice";
 function App() {
   const state = usePatrimonio();
   const {
@@ -120,11 +121,7 @@ function App() {
             />
           </label>
           <button disabled={busy}>Entrar</button>
-          {error && (
-            <p role="alert" className="error">
-              {error}
-            </p>
-          )}
+          <ErrorNotice error={error} />
           {token && (
             <button
               type="button"
@@ -179,7 +176,15 @@ function App() {
               } catch (error) {
                 if (!(error instanceof A.ApiError && error.status === 401)) {
                   setError(
-                    "Não foi possível encerrar a sessão no servidor. Tente novamente com conexão.",
+                    new A.ApiError(
+                      "Não foi possível encerrar a sessão no servidor, então você continua conectado. Verifique a conexão com a rede e clique em Sair novamente.",
+                      error instanceof A.ApiError ? error.status : 0,
+                      error instanceof A.ApiError
+                        ? error.details
+                        : { technicalMessage: String(error) },
+                      error instanceof A.ApiError ? error.code : "",
+                      error instanceof A.ApiError ? error.requestId : "",
+                    ),
                   );
                   return;
                 }
@@ -212,11 +217,7 @@ function App() {
           </div>
           <span className="unit-label">Unidade de ensino</span>
         </header>
-        {error && (
-          <div role="alert" className="error">
-            {error}
-          </div>
-        )}
+        <ErrorNotice error={error} />
         {notice && (
           <div role="status" className="notice">
             {notice}

@@ -3,6 +3,7 @@ import { BatchHistoryVersions } from "./BatchHistoryVersions";
 import { BatchConfirmation } from "./BatchConfirmation";
 import * as A from "../api";
 import { AppState } from "../app-state";
+import type { ErrorValue } from "../errors";
 export function Assets({ state }: { state: AppState }) {
   const {
     token,
@@ -60,7 +61,8 @@ export function Assets({ state }: { state: AppState }) {
     unchanged?: number;
     skipped?: number;
   } | null>(null);
-  const [confirmationError, setConfirmationError] = React.useState("");
+  const [confirmationError, setConfirmationError] =
+    React.useState<ErrorValue>("");
   React.useEffect(() => {
     setConfirmation(null);
     setConfirmationError("");
@@ -95,7 +97,7 @@ export function Assets({ state }: { state: AppState }) {
           setHistoryOffset(0);
           setConfirmation(null);
         } catch (e) {
-          setConfirmationError((e as Error).message);
+          setConfirmationError(e as Error);
           throw e;
         }
       },
@@ -115,7 +117,7 @@ export function Assets({ state }: { state: AppState }) {
         if (active) setHistory(rows);
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (active) setError(e);
       });
     return () => {
       active = false;
@@ -163,7 +165,9 @@ export function Assets({ state }: { state: AppState }) {
   ]);
   function selectAsset(asset: A.Asset, checked: boolean) {
     if (checked && !selected[asset.id] && count >= 500) {
-      setError("Selecione no máximo 500 ativos por lote.");
+      setError(
+        'Um lote aceita no máximo 500 ativos marcados. Desmarque alguns ou use "Selecionar tudo com os filtros atuais" para alterar mais ativos de uma vez.',
+      );
       return;
     }
     setSelected((current) => {

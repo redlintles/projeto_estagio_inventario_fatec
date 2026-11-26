@@ -1,5 +1,6 @@
 import { it, expect, vi, afterEach } from "vitest";
-import { request, formatMoney, download, locationLabel } from "./api";
+import { request, formatMoney, download, locationLabel, ApiError } from "./api";
+import { describeError } from "./errors";
 afterEach(() => vi.unstubAllGlobals());
 it("propaga erro de conflito sem tratar como sucesso", async () => {
   vi.stubGlobal(
@@ -62,4 +63,39 @@ it("identifica localizações por código e descrição", () => {
       description: "Laboratório de Informática 1",
     }),
   ).toBe("LAB-01 - Laboratório de Informática 1");
+});
+it("guarda detalhes técnicos e código do erro devolvidos pela API", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => ({
+        message: "Este ativo já foi conferido neste inventário.",
+        code: "CONFLICT",
+        requestId: "E-1A2B3C4D",
+        details: { requestId: "E-1A2B3C4D", exception: "ConflictException" },
+      }),
+    }),
+  );
+  const error = await request<never>("inventories/1/scans", "token", {}).catch(
+    (e: ApiError) => e,
+  );
+  expect(error).toBeInstanceOf(ApiError);
+  expect(error.requestId).toBe("E-1A2B3C4D");
+  const described = describeError(error);
+  expect(described.message).toContain("já foi conferido");
+  expect(described.details).toContain("Exceção: ConflictException");
+});
+it("explica falha de rede sem mostrar a mensagem do navegador", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
+  );
+  const error = await request<never>("assets", "token").catch(
+    (e: ApiError) => e,
+  );
+  expect(error.status).toBe(0);
+  expect(error.message).toContain("Não foi possível se comunicar");
+  expect(describeError(error).details).toContain("Failed to fetch");
 });

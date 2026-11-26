@@ -131,22 +131,92 @@ export const fieldLabels: Record<string, string> = {
   status: "Status",
   unitId: "Unidade cadastrada",
 };
+/** Campo apontado pela validação do servidor. */
+export interface FieldProblem {
+  field: string;
+  label: string;
+  problem: string;
+}
+/**
+ * Erro devolvido pela API. `message` é o texto para o usuário; `details` traz
+ * as informações técnicas exibidas no botão "Detalhes" (código, requisição,
+ * exceção, SQLSTATE etc.).
+ */
 export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
+    public details: Record<string, unknown> = {},
+    public code = "",
+    public requestId = "",
+    public fields: FieldProblem[] = [],
   ) {
     super(message);
+    this.name = "ApiError";
   }
 }
-async function responseError(response: Response): Promise<ApiError> {
+function fallbackMessage(status: number) {
+  if (status === 502 || status === 504)
+    return "O servidor do sistema não respondeu a tempo (o serviço pode estar reiniciando ou desligado). Confira a conexão e tente novamente em alguns instantes.";
+  if (status === 503)
+    return "O servidor está temporariamente indisponível. Confira a conexão e tente novamente em alguns instantes.";
+  if (status === 401)
+    return "Sua sessão expirou. Entre novamente para continuar.";
+  if (status === 404)
+    return "O endereço solicitado não foi encontrado no servidor. Confira a conexão e se o sistema está atualizado.";
+  return "Não foi possível concluir a solicitação porque o servidor devolveu uma resposta inesperada. Confira a conexão e tente novamente.";
+}
+async function responseError(
+  response: Response,
+  method: string,
+  path: string,
+): Promise<ApiError> {
   const data = await response.json().catch(() => null);
+  const status = response.status ?? 0;
+  if (typeof data?.message !== "string")
+    return new ApiError(fallbackMessage(status), status, {
+      status,
+      statusText: response.statusText,
+      method,
+      path: `/${path.split("?")[0]}`,
+      technicalMessage:
+        "A resposta não veio no formato JSON da API (provavelmente HTML de um proxy, servidor web ou página de erro).",
+      timestamp: new Date().toISOString(),
+    });
   return new ApiError(
-    typeof data?.message === "string"
-      ? data.message
-      : "Não foi possível concluir a solicitação. Confira a conexão e tente novamente.",
-    response.status,
+    data.message,
+    status,
+    typeof data.details === "object" && data.details
+      ? data.details
+      : { status, method, path: `/${path.split("?")[0]}`, response: data },
+    typeof data.code === "string" ? data.code : "",
+    typeof data.requestId === "string" ? data.requestId : "",
+    Array.isArray(data.fields) ? data.fields : [],
   );
+}
+/** Falha antes de qualquer resposta: servidor desligado, rede, CORS, DNS. */
+function networkError(error: unknown, method: string, path: string) {
+  return new ApiError(
+    "Não foi possível se comunicar com o servidor. Verifique se o computador está conectado à rede da unidade e se o servidor do sistema está ligado; depois tente novamente.",
+    0,
+    {
+      status: 0,
+      method,
+      path: `/${path.split("?")[0]}`,
+      apiUrl,
+      exception: (error as Error)?.name ?? typeof error,
+      technicalMessage: (error as Error)?.message ?? String(error),
+      timestamp: new Date().toISOString(),
+    },
+    "NETWORK_ERROR",
+  );
+}
+async function send(path: string, init: RequestInit) {
+  try {
+    return await fetch(`${apiUrl}/${path}`, init);
+  } catch (error) {
+    throw networkError(error, init.method ?? "GET", path);
+  }
 }
 
 export async function request<T>(
@@ -156,22 +226,23 @@ export async function request<T>(
   method?: string,
 ): Promise<T> {
   const form = body instanceof FormData;
-  const response = await fetch(`${apiUrl}/${path}`, {
-    method: method ?? (body ? "POST" : "GET"),
+  const verb = method ?? (body ? "POST" : "GET");
+  const response = await send(path, {
+    method: verb,
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(form ? {} : { "Content-Type": "application/json" }),
     },
     body: body ? (form ? body : JSON.stringify(body)) : undefined,
   });
-  if (!response.ok) throw await responseError(response);
+  if (!response.ok) throw await responseError(response, verb, path);
   return response.json();
 }
 export async function download(path: string, token: string, filename: string) {
-  const response = await fetch(`${apiUrl}/${path}`, {
+  const response = await send(path, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  if (!response.ok) throw await responseError(response);
+  if (!response.ok) throw await responseError(response, "GET", path);
   const url = URL.createObjectURL(await response.blob());
   const a = document.createElement("a");
   a.href = url;

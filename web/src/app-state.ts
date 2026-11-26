@@ -2,11 +2,12 @@ import { effectivePermissions, Permission } from "./permissions";
 import React, { useState, useEffect } from "react";
 import * as A from "./api";
 import { Section } from "./navigation";
+import type { ErrorValue } from "./errors";
 export function usePatrimonio() {
   const [token, setToken] = useState(sessionStorage.getItem("token") ?? ""),
     [user, setUser] = useState<A.User | null>(null),
     [section, setSection] = useState<Section>("dashboard"),
-    [error, setError] = useState(""),
+    [error, setError] = useState<ErrorValue>(""),
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false),
     [revision, setRevision] = useState(0);
@@ -110,7 +111,7 @@ export function usePatrimonio() {
       setNotice(message);
       setRevision((v) => v + 1);
     } catch (e) {
-      setError((e as Error).message);
+      setError(e as Error);
     } finally {
       setBusy(false);
     }
@@ -139,7 +140,7 @@ export function usePatrimonio() {
         }
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (active) setError(e);
       });
     return () => {
       active = false;
@@ -191,7 +192,7 @@ export function usePatrimonio() {
       }
     };
     void load().catch((e) => {
-      if (active) setError(e.message);
+      if (active) setError(e);
     });
     return () => {
       active = false;
