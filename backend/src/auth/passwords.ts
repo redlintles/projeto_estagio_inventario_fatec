@@ -41,7 +41,7 @@ async function derivePassword(
   // Recusar excesso é mais seguro que acumular cálculos e senhas na memória.
   if (activeCalculations >= 4)
     throw new ServiceUnavailableException(
-      "Autenticação ocupada. Aguarde e tente novamente.",
+      "Autenticação ocupada: muitas pessoas estão entrando ao mesmo tempo. Aguarde alguns segundos e tente novamente.",
     );
   activeCalculations++;
   try {

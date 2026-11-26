@@ -20,6 +20,12 @@ import {
   conditionValue,
   isOverdue,
 } from "../domain/rules";
+const reservationNames: Record<string, string> = {
+  RESERVED: "Reservado",
+  IN_TRANSIT: "Em trânsito",
+  COMPLETED: "Concluído",
+  CANCELLED: "Cancelado",
+};
 @Injectable()
 export class AssetsService {
   constructor(@Inject(DataSource) public readonly db: DataSource) {}
@@ -27,7 +33,10 @@ export class AssetsService {
     const asset = await m
       .getRepository(S.AssetSchema)
       .findOne({ where: { id }, lock: { mode: "pessimistic_write" } });
-    if (!asset) throw new NotFoundException("Ativo não encontrado.");
+    if (!asset)
+      throw new NotFoundException(
+        "Este ativo não foi encontrado. Ele pode ter sido removido ou o link está desatualizado; volte à lista de ativos.",
+      );
     if (expected !== undefined) checkVersion(asset, expected);
     return asset;
   }
@@ -109,14 +118,19 @@ export class AssetsService {
         limit < 1 ||
         limit > 5000
       )
-        throw new BadRequestException("Paginação inválida.");
+        throw new BadRequestException(
+          "A paginação da lista é inválida: a quantidade por página deve ser de 1 a 5.000 e a posição não pode ser negativa.",
+        );
       query.skip(offset).take(limit);
     }
     return query.getMany();
   }
   async detail(id: string) {
     const asset = await this.db.getRepository(S.AssetSchema).findOneBy({ id });
-    if (!asset) throw new NotFoundException();
+    if (!asset)
+      throw new NotFoundException(
+        "Este ativo não foi encontrado. Ele pode ter sido removido ou o link está desatualizado; volte à lista de ativos.",
+      );
     return {
       ...asset,
       movements: await this.db
@@ -148,7 +162,9 @@ export class AssetsService {
           .getRepository(S.UnitSchema)
           .findOneBy({ id: input.unitId, active: true }))
       )
-        throw new BadRequestException("Unidade inativa ou inexistente.");
+        throw new BadRequestException(
+          "A unidade escolhida não existe ou foi inativada. Selecione uma unidade ativa na lista.",
+        );
       const asset = m.getRepository(S.AssetSchema).create({
         ...input,
         id: randomUUID(),
@@ -175,7 +191,9 @@ export class AssetsService {
           .getRepository(S.LocationSchema)
           .findOneBy({ id: locationId, active: true }))
       )
-        throw new BadRequestException("Localização inativa ou inexistente.");
+        throw new BadRequestException(
+          "A localização escolhida não existe ou foi inativada. Selecione uma localização ativa na lista.",
+        );
       const before = { ...asset };
       asset.locationId = locationId;
       return this.save(m, asset, before, "LOCATION", actor);
@@ -229,10 +247,12 @@ export class AssetsService {
         new Set(inputs.map((a) => a.id)).size !== inputs.length)
     )
       throw new BadRequestException(
-        "Selecione de 1 a 500 ativos sem duplicações.",
+        "Selecione de 1 a 500 ativos por lote, sem repetir o mesmo ativo.",
       );
     if (!!inputs === !!filters)
-      throw new BadRequestException("Informe uma seleção ou filtros.");
+      throw new BadRequestException(
+        "Escolha os ativos marcando-os na lista ou use os filtros — não as duas opções ao mesmo tempo.",
+      );
     const target =
       field === "unitId"
         ? await this.db
@@ -242,22 +262,26 @@ export class AssetsService {
             .getRepository(S.LocationSchema)
             .findOneBy({ id: targetId, active: true });
     if (!target)
-      throw new BadRequestException("Destino inativo ou inexistente.");
+      throw new BadRequestException(
+        "O destino escolhido (unidade ou localização) não existe ou foi inativado. Selecione outro destino ativo.",
+      );
     const records = inputs
       ? await this.db
           .getRepository(S.AssetSchema)
           .findBy({ id: In(inputs.map((a) => a.id)) })
       : await this.list(filters!, true);
     if (inputs && records.length !== inputs.length)
-      throw new NotFoundException("Ativo não encontrado.");
+      throw new NotFoundException(
+        "Um ou mais ativos selecionados não existem mais. Atualize a lista e refaça a seleção.",
+      );
     const eligible = records.filter((a) => ["I", "A"].includes(a.status));
     if (inputs && eligible.length !== records.length)
       throw new BadRequestException(
-        "Selecione apenas bens Incorporados ou Ativos.",
+        "A seleção contém bens que não estão Incorporados ou Ativos (por exemplo: disponibilizados, transferidos ou baixados). Remova-os da seleção e tente novamente.",
       );
     if (!eligible.length)
       throw new BadRequestException(
-        "Nenhum ativo elegível corresponde à seleção.",
+        "Nenhum dos ativos encontrados pode ser alterado: só bens Incorporados ou Ativos entram em lotes. Ajuste os filtros.",
       );
     const inputVersions = new Map(
       inputs?.map((i) => [i.id, i.expectedVersion]),
@@ -311,10 +335,12 @@ export class AssetsService {
         [id],
       );
       if (!batch || batch.userId !== actor.id || batch.status !== "PREVIEW")
-        throw new ConflictException("Confirmação inválida ou já utilizada.");
+        throw new ConflictException(
+          "Esta prévia de lote já foi confirmada, cancelada ou pertence a outro usuário. Selecione os ativos novamente para gerar uma nova prévia.",
+        );
       if (Date.now() - new Date(batch.createdAt).getTime() > 30 * 60 * 1000)
         throw new ConflictException(
-          "A confirmação expirou. Selecione os ativos novamente.",
+          "A prévia do lote expirou (validade de 30 minutos). Selecione os ativos novamente para gerar uma nova prévia.",
         );
       assertPermission(
         actor,
@@ -331,7 +357,9 @@ export class AssetsService {
               lock: { mode: "pessimistic_read" },
             });
       if (!target)
-        throw new BadRequestException("Destino inativo ou inexistente.");
+        throw new BadRequestException(
+          "O destino escolhido foi inativado depois da prévia. Nenhuma alteração foi salva; escolha outro destino.",
+        );
       const assets = await this.lockBatchAssets(m, batch.items);
       const changes: any[] = [];
       let unchanged = 0;
@@ -432,7 +460,9 @@ export class AssetsService {
     notes: string,
   ) {
     if (!["unitId", "locationId"].includes(field))
-      throw new BadRequestException("Campo não permitido.");
+      throw new BadRequestException(
+        "Lotes só podem alterar a unidade ou a localização dos ativos.",
+      );
     const now = new Date();
     for (let start = 0; start < changes.length; start += 500) {
       const chunk = changes.slice(start, start + 500);
@@ -491,8 +521,8 @@ export class AssetsService {
       )
         throw new ConflictException(
           redo
-            ? "Este lote não pode ser refeito."
-            : "Este lote não pode ser desfeito.",
+            ? "Este lote não pode ser refeito: ele não está desfeito no momento ou não alterou nenhum ativo."
+            : "Este lote não pode ser desfeito: ele já foi desfeito ou não alterou nenhum ativo.",
         );
       const field = batch.field as "unitId" | "locationId";
       if (redo) {
@@ -575,7 +605,7 @@ export class AssetsService {
       requireStatus(asset, ["I", "A"]);
       if (!(await m.getRepository(S.PhotoSchema).countBy({ assetId: id })))
         throw new BadRequestException(
-          "Anexe uma foto antes de disponibilizar.",
+          "Para disponibilizar um ativo é obrigatório ter ao menos uma foto. Anexe uma foto do bem e tente novamente.",
         );
       const before = { ...asset };
       asset.status = "D";
@@ -634,13 +664,17 @@ export class AssetsService {
           .getRepository(S.UnitSchema)
           .findOneBy({ id: destinationUnitId, active: true }))
       )
-        throw new BadRequestException("Unidade inativa ou inexistente.");
+        throw new BadRequestException(
+          "A unidade escolhida não existe ou foi inativada. Selecione uma unidade ativa na lista.",
+        );
       if (
         await m
           .getRepository(S.ReservationSchema)
           .countBy({ assetId: id, status: In(["RESERVED", "IN_TRANSIT"]) })
       )
-        throw new ConflictException("Ativo já reservado.");
+        throw new ConflictException(
+          "Este ativo já tem uma reserva em andamento. Conclua ou cancele a reserva atual antes de criar outra.",
+        );
       const reservation: Reservation = {
         id: randomUUID(),
         assetId: id,
@@ -672,7 +706,10 @@ export class AssetsService {
       const reference = await m
         .getRepository(S.ReservationSchema)
         .findOneBy({ id });
-      if (!reference) throw new NotFoundException();
+      if (!reference)
+        throw new NotFoundException(
+          "Esta reserva não foi encontrada. Atualize a página do ativo.",
+        );
       const asset = await this.locked(m, reference.assetId, expected);
       const reservation = (await m
         .getRepository(S.ReservationSchema)
@@ -680,15 +717,23 @@ export class AssetsService {
       requireStatus(asset, ["D"]);
       const before = { ...asset };
       if (action === "dispatch") {
-        if (reservation.status !== "RESERVED") throw new ConflictException();
+        if (reservation.status !== "RESERVED")
+          throw new ConflictException(
+            `Só é possível despachar uma reserva com situação "Reservado"; esta está como "${reservationNames[reservation.status] ?? reservation.status}". Atualize a página.`,
+          );
         reservation.status = "IN_TRANSIT";
       } else if (action === "complete") {
-        if (reservation.status !== "IN_TRANSIT") throw new ConflictException();
+        if (reservation.status !== "IN_TRANSIT")
+          throw new ConflictException(
+            `Só é possível concluir uma reserva que está "Em trânsito"; esta está como "${reservationNames[reservation.status] ?? reservation.status}". Despache-a primeiro.`,
+          );
         reservation.status = "COMPLETED";
         asset.status = "T";
       } else {
         if (!["RESERVED", "IN_TRANSIT"].includes(reservation.status))
-          throw new ConflictException();
+          throw new ConflictException(
+            `Esta reserva já está "${reservationNames[reservation.status] ?? reservation.status}" e não pode mais ser cancelada.`,
+          );
         reservation.status = "CANCELLED";
         asset.availableAt = new Date();
       }

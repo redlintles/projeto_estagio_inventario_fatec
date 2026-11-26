@@ -93,7 +93,9 @@ export class ReportsService {
   ) {}
   async build(kind: string, query: Record<string, string>): Promise<Report> {
     if (!Object.hasOwn(reportNames, kind))
-      throw new BadRequestException("Relatório inexistente.");
+      throw new BadRequestException(
+        "O tipo de relatório solicitado não existe. Atualize a página e escolha um relatório da lista.",
+      );
     const { format, dateFrom, dateTo, ...filters } = parse(querySchema, query);
     if (dateFrom && dateTo && dateFrom > dateTo)
       throw new BadRequestException(
@@ -106,7 +108,7 @@ export class ReportsService {
     };
     if (forced[kind] && filters.status && filters.status !== forced[kind])
       throw new BadRequestException(
-        "Status incompatível com o relatório escolhido.",
+        "O filtro de status escolhido não combina com este relatório (ele já mostra apenas um status específico). Limpe o filtro de status.",
       );
     if (forced[kind]) filters.status = forced[kind];
     const assetQuery = this.assets

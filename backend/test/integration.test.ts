@@ -237,7 +237,7 @@ suite("Integração PostgreSQL — banco exclusivo de teste", () => {
     expect(history).toHaveLength(1);
     expect(history[0].notes).toBe("Foto removida: a.jpg");
     await expect(files.remove(randomUUID(), actor)).rejects.toThrow(
-      /não encontrada/,
+      /não foi encontrada/,
     );
   });
   it("registra reservas no histórico com texto legível", async () => {
@@ -997,7 +997,7 @@ suite("Integração PostgreSQL — banco exclusivo de teste", () => {
     expect(report.rows[0][5]).toEqual(new Date("2026-10-16T03:00:00Z"));
     await expect(
       new ReportsService(db, assets).build("toString", {}),
-    ).rejects.toThrow("inexistente");
+    ).rejects.toThrow("não existe");
   });
   it("refaz lotes com versões e eventos e recusa alterações posteriores", async () => {
     const records = (

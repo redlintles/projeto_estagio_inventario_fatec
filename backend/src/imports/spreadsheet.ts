@@ -2,6 +2,7 @@ import { BadRequestException } from "@nestjs/common";
 import { inflateRawSync } from "node:zlib";
 import * as XLSX from "xlsx";
 import { assetInput } from "../validation";
+import { describeIssue } from "../error-text";
 
 export const headers: Record<string, string> = {
   NroPatrimonio: "patrimony",
@@ -22,6 +23,11 @@ const legacy: Record<string, string> = {
   data_incorporacao: "incorporationDate",
   valor_bem: "value",
 };
+/** Erro de conteúdo da planilha, com texto já pensado para o usuário. */
+export class SheetError extends Error {}
+/** Nome da coluna como aparece na planilha, para apontar onde está o erro. */
+const columnName = (key: string) =>
+  Object.entries(headers).find(([, k]) => k === key)?.[0] ?? key;
 const normalize = (s: string) =>
   s
     .normalize("NFD")
@@ -35,14 +41,18 @@ const aliases = new Map(
 // Validate real decompressed sizes before SheetJS opens OOXML. Never execute formulas or external links.
 export function checkWorkbookSize(buffer: Buffer) {
   if (buffer.length > 8 * 1024 * 1024)
-    throw new Error("Arquivo maior que 8 MB.");
+    throw new SheetError(
+      `O arquivo tem ${(buffer.length / 1024 / 1024).toFixed(1)} MB e o limite é 8 MB. Remova abas, imagens ou linhas desnecessárias e envie novamente.`,
+    );
   if (buffer.readUInt32LE(0) !== 0x04034b50) {
     if (
       !buffer
         .subarray(0, 8)
         .equals(Buffer.from([208, 207, 17, 224, 161, 177, 26, 225]))
     )
-      throw new Error("Use XLSX ou XLS.");
+      throw new SheetError(
+        "O arquivo enviado não é uma planilha do Excel. Salve-o como .xlsx (ou .xls) e envie novamente — arquivos CSV, ODS ou PDF não são aceitos.",
+      );
     return;
   }
   let end = -1;
@@ -56,15 +66,22 @@ export function checkWorkbookSize(buffer: Buffer) {
       break;
     }
   }
-  if (end < 0) throw new Error("Excel inválido.");
+  if (end < 0)
+    throw new SheetError(
+      "A planilha parece estar corrompida ou incompleta. Abra-a no Excel, salve novamente como .xlsx e reenvie.",
+    );
   const count = buffer.readUInt16LE(end + 10);
   let offset = buffer.readUInt32LE(end + 16),
     total = 0;
   if (count > 512 || count === 0)
-    throw new Error("Arquivo contém entradas demais.");
+    throw new SheetError(
+      "A planilha tem uma estrutura interna incomum (componentes demais ou nenhum). Copie os dados para uma planilha nova do Excel e envie novamente.",
+    );
   for (let i = 0; i < count; i++) {
     if (buffer.readUInt32LE(offset) !== 0x02014b50)
-      throw new Error("Excel inválido.");
+      throw new SheetError(
+        "A planilha parece estar corrompida. Abra-a no Excel, salve novamente como .xlsx e reenvie.",
+      );
     const flags = buffer.readUInt16LE(offset + 8),
       method = buffer.readUInt16LE(offset + 10);
     const packed = buffer.readUInt32LE(offset + 20),
@@ -75,15 +92,22 @@ export function checkWorkbookSize(buffer: Buffer) {
       unpacked > 16 * 1024 * 1024 ||
       total + unpacked > 32 * 1024 * 1024
     )
-      throw new Error("Excel excede o limite descompactado de 32 MB.");
+      throw new SheetError(
+        "A planilha é grande demais depois de descompactada (limite de 32 MB) ou está protegida por senha. Remova a proteção, abas e imagens desnecessárias e envie novamente.",
+      );
     if (buffer.readUInt32LE(local) !== 0x04034b50)
-      throw new Error("Excel inválido.");
+      throw new SheetError(
+        "A planilha parece estar corrompida. Abra-a no Excel, salve novamente como .xlsx e reenvie.",
+      );
     const start =
       local +
       30 +
       buffer.readUInt16LE(local + 26) +
       buffer.readUInt16LE(local + 28);
-    if (start + packed > buffer.length) throw new Error("Excel incompleto.");
+    if (start + packed > buffer.length)
+      throw new SheetError(
+        "O arquivo da planilha está incompleto (o envio ou o download pode ter sido interrompido). Salve-o novamente e reenvie.",
+      );
     const data = buffer.subarray(start, start + packed);
     const size =
       method === 0
@@ -91,7 +115,10 @@ export function checkWorkbookSize(buffer: Buffer) {
         : method === 8
           ? inflateRawSync(data, { maxOutputLength: 16 * 1024 * 1024 }).length
           : -1;
-    if (size !== unpacked) throw new Error("Excel inválido.");
+    if (size !== unpacked)
+      throw new SheetError(
+        "A planilha parece estar corrompida. Abra-a no Excel, salve novamente como .xlsx e reenvie.",
+      );
     total += size;
     offset +=
       46 +
@@ -102,7 +129,10 @@ export function checkWorkbookSize(buffer: Buffer) {
 }
 function text(cell?: XLSX.CellObject) {
   if (!cell || cell.v == null) return "";
-  if (cell.t === "e") throw new Error("Célula contém erro do Excel.");
+  if (cell.t === "e")
+    throw new SheetError(
+      `a célula contém um erro do Excel (${String(cell.w ?? "#ERRO")}); corrija a fórmula ou digite o valor`,
+    );
   if (cell.t === "n" && /^0+$/.test(String(cell.z ?? "")))
     return XLSX.SSF.format(cell.z!, cell.v);
   return String(cell.v).trim();
@@ -114,11 +144,15 @@ export function money(value: unknown): string {
     .replace(/\s/g, "");
   if (s.includes(",")) {
     if (!/^(?:\d{1,3}(?:\.\d{3})*|\d+),\d{1,2}$/.test(s))
-      throw new Error("Valor monetário inválido.");
+      throw new SheetError(
+        `"${String(value)}" não é um valor em reais válido; use o formato 1.234,56`,
+      );
     s = s.replaceAll(".", "").replace(",", ".");
   }
   if (!/^\d{1,13}(?:\.\d{1,2})?$/.test(s))
-    throw new Error("Valor deve ser positivo, com até duas casas decimais.");
+    throw new SheetError(
+      `"${String(value ?? "")}" não é um valor válido; informe um número positivo com até duas casas decimais (ex.: 1500,00)`,
+    );
   const [whole, cents = ""] = s.split(".");
   return `${BigInt(whole)}.${cents.padEnd(2, "0")}`;
 }
@@ -130,7 +164,7 @@ function date(cell: XLSX.CellObject | undefined, date1904: boolean) {
   if (cell?.t === "n") {
     const d = XLSX.SSF.parse_date_code(Number(cell.v), { date1904 });
     if (!d || d.y < 1900 || (d.y === 1900 && d.m === 2 && d.d === 29))
-      throw new Error("Data Excel inválida.");
+      throw new SheetError("a data não é válida; use o formato DD/MM/AAAA");
     return `${d.y.toString().padStart(4, "0")}-${d.m.toString().padStart(2, "0")}-${d.d.toString().padStart(2, "0")}`;
   }
   const s = text(cell),
@@ -139,7 +173,10 @@ function date(cell: XLSX.CellObject | undefined, date1904: boolean) {
 }
 export function readSpreadsheet(buffer: Buffer) {
   try {
-    if (buffer.length < 8) throw new Error("Arquivo Excel inválido.");
+    if (buffer.length < 8)
+      throw new SheetError(
+        "O arquivo enviado está vazio ou não é uma planilha do Excel. Selecione um arquivo .xlsx ou .xls.",
+      );
     checkWorkbookSize(buffer);
     const book = XLSX.read(buffer, {
       type: "buffer",
@@ -148,26 +185,43 @@ export function readSpreadsheet(buffer: Buffer) {
       sheetRows: 10003,
     });
     if (book.SheetNames.length !== 1)
-      throw new Error("Envie uma planilha com uma única aba de ativos.");
+      throw new SheetError(
+        `A planilha tem ${book.SheetNames.length} abas (${book.SheetNames.join(", ")}), mas o sistema só aceita uma única aba com os ativos. Remova as outras abas e envie novamente.`,
+      );
     const sheet = book.Sheets[book.SheetNames[0]];
-    if (!sheet?.["!ref"]) throw new Error("Planilha vazia.");
+    if (!sheet?.["!ref"])
+      throw new SheetError(
+        "A aba da planilha está vazia. Confira se o arquivo certo foi selecionado.",
+      );
     const range = XLSX.utils.decode_range(sheet["!fullref"] ?? sheet["!ref"]);
     if (range.e.r > 10001 || range.e.c > 31)
-      throw new Error("Limite de 10.000 ativos e 32 colunas.");
+      throw new SheetError(
+        `A planilha excede o limite de 10.000 ativos e 32 colunas (encontradas ${range.e.r} linhas e ${range.e.c + 1} colunas). Divida o arquivo em partes menores. Se as linhas parecem vazias, apague as linhas e colunas excedentes no Excel.`,
+      );
     const columns = new Map<string, number>();
     for (let c = range.s.c; c <= range.e.c; c++) {
       const key = aliases.get(
         normalize(text(sheet[XLSX.utils.encode_cell({ r: range.s.r, c })])),
       );
       if (key) {
-        if (columns.has(key)) throw new Error(`Cabeçalho duplicado: ${key}`);
+        if (columns.has(key))
+          throw new SheetError(
+            `A coluna "${columnName(key)}" aparece mais de uma vez no cabeçalho. Deixe apenas uma e envie novamente.`,
+          );
         columns.set(key, c);
       }
     }
     const modern = columns.has("status");
     if (Object.values(legacy).some((k) => !columns.has(k)))
-      throw new Error(
-        `Cabeçalhos obrigatórios: ${Object.keys(headers).join(", ")}`,
+      throw new SheetError(
+        `Faltam colunas obrigatórias na primeira linha da planilha: ${Object.values(
+          legacy,
+        )
+          .filter((k) => !columns.has(k))
+          .map(columnName)
+          .join(
+            ", ",
+          )}. As colunas esperadas são: ${Object.keys(headers).join(", ")}.`,
       );
     const rows: {
       line: number;
@@ -201,48 +255,65 @@ export function readSpreadsheet(buffer: Buffer) {
             incoming[key] = date(cell(key), !!book.Workbook?.WBProps?.date1904);
           else if (key === "value") {
             if (cell(key)?.f && cell(key)?.v == null)
-              throw new Error(
-                "Recalcule e salve no Excel: fórmula sem resultado armazenado.",
+              throw new SheetError(
+                "a célula tem uma fórmula sem resultado salvo; abra a planilha no Excel, recalcule e salve antes de enviar",
               );
             incoming[key] = money(cell(key)?.v);
           } else if (key === "patrimony" && cell(key)?.t === "n") {
             if (!Number.isSafeInteger(cell(key)?.v) || Number(cell(key)?.v) < 0)
-              throw new Error(
-                "Identificador numérico inválido; use texto para identificadores longos.",
+              throw new SheetError(
+                "o número é longo demais ou negativo para ser lido com segurança; formate a coluna como Texto no Excel",
               );
             incoming[key] = text(cell(key));
           } else incoming[key] = text(cell(key));
         } catch (e) {
           incoming[key] = "";
-          errors.push(`${key}: ${(e as Error).message}`);
+          errors.push(`${columnName(key)}: ${(e as Error).message}`);
         }
       }
       if (modern) {
-        const source = normalize(incoming.status);
+        const original = incoming.status;
+        const source = normalize(original);
         incoming.status =
           source === "incorporado" ? "I" : source === "baixado" ? "X" : "";
         if (!incoming.status)
-          errors.push("Status: use Incorporado ou Baixado.");
+          errors.push(
+            `Status: "${original}" não é reconhecido; use Incorporado ou Baixado`,
+          );
       }
       const valid = assetInput.safeParse(incoming);
       if (!valid.success)
         errors.push(
-          ...valid.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`),
+          ...valid.error.issues.map(
+            (i) =>
+              `${columnName(String(i.path[0] ?? ""))}: ${describeIssue(i)}`,
+          ),
         );
       if (seen.has(incoming.patrimony))
         errors.push(
-          "NroPatrimonio repetido: conciliação ambígua. Revise o arquivo.",
+          `NroPatrimonio: o número ${incoming.patrimony} aparece em mais de uma linha; o sistema não sabe qual usar. Deixe apenas uma linha por patrimônio`,
         );
       seen.add(incoming.patrimony);
       // Old files preserve existing operational status; modern files are authoritative.
       rows.push({ line: r + 1, incoming, errors });
     }
-    if (!rows.length) throw new Error("Nenhum ativo encontrado.");
-    if (rows.length > 10000) throw new Error("Limite de 10.000 ativos.");
+    if (!rows.length)
+      throw new SheetError(
+        "Nenhum ativo foi encontrado abaixo do cabeçalho. Confira se os dados começam na segunda linha.",
+      );
+    if (rows.length > 10000)
+      throw new SheetError(
+        `A planilha tem ${rows.length} ativos e o limite é 10.000 por envio. Divida o arquivo em partes.`,
+      );
     return rows;
   } catch (e) {
-    throw new BadRequestException(
-      e instanceof Error ? e.message : "Excel inválido.",
-    );
+    throw new BadRequestException({
+      message:
+        e instanceof SheetError
+          ? e.message
+          : "Não foi possível ler a planilha. Abra-a no Excel, salve novamente como .xlsx e reenvie.",
+      code: "SPREADSHEET_INVALID",
+      technical: e instanceof Error ? `${e.name}: ${e.message}` : String(e),
+    });
   }
 }

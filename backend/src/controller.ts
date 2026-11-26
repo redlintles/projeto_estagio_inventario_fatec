@@ -247,7 +247,9 @@ export class ApiController {
   batchHistory(@Query("offset") offset = "0") {
     const value = Number(offset);
     if (!Number.isSafeInteger(value) || value < 0 || value > 10000000)
-      throw new BadRequestException("Página inválida.");
+      throw new BadRequestException(
+        "A página solicitada do histórico de lotes é inválida. Volte à primeira página e tente novamente.",
+      );
     return this.assets.batchHistory(value);
   }
   @Post("asset-batches/:id/undo") @RequirePermissions("batches.undo") undoBatch(
@@ -357,7 +359,9 @@ export class ApiController {
       body,
     );
     if (new Set(input.assets.map((a) => a.id)).size !== input.assets.length)
-      throw new BadRequestException("Ativo duplicado.");
+      throw new BadRequestException(
+        "O mesmo ativo aparece mais de uma vez na seleção de baixa. Remova a repetição e tente novamente.",
+      );
     return this.assets.writeOff(
       input.assets,
       input.justification,
@@ -674,7 +678,10 @@ export class ApiController {
     @Req() request: AuthRequest,
     @Body() body: unknown,
   ) {
-    if (!file) throw new BadRequestException("Selecione a planilha.");
+    if (!file)
+      throw new BadRequestException(
+        "Nenhuma planilha foi recebida. Selecione um arquivo .xlsx ou .xls e envie novamente.",
+      );
     const { unitId } = parse(z.object({ unitId: uuid }).strict(), body);
     return this.imports.preview(
       file.buffer,

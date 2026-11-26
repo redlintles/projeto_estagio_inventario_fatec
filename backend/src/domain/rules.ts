@@ -1,21 +1,32 @@
 import { ConflictException, BadRequestException } from "@nestjs/common";
 import { Asset, AssetStatus } from "./model";
+const statusNames: Record<string, string> = {
+  I: "Incorporado",
+  A: "Ativo",
+  D: "Disponibilizado",
+  B: "A baixar",
+  T: "Transferido",
+  X: "Baixado",
+};
 export function checkVersion(asset: Asset, expected: number) {
   if (asset.version !== expected)
     throw new ConflictException({
-      message: "O ativo mudou. Revise os dados atuais antes de reenviar.",
+      message:
+        "Este ativo foi alterado por outra pessoa (ou em outra aba) depois que você abriu a tela. Nada foi salvo; revise os dados atuais e repita a operação.",
       current: asset,
     });
 }
 export function requireStatus(asset: Asset, allowed: AssetStatus[]) {
   if (!allowed.includes(asset.status))
     throw new ConflictException(
-      "Operação incompatível com o estado atual do ativo.",
+      `Esta operação não é permitida para um ativo com status "${statusNames[asset.status] ?? asset.status}". Ela só vale para: ${allowed.map((s) => statusNames[s] ?? s).join(", ")}.`,
     );
 }
 export function conditionValue(value: number) {
   if (!Number.isInteger(value) || value < 1 || value > 5)
-    throw new BadRequestException("Condição deve ser um inteiro de 1 a 5.");
+    throw new BadRequestException(
+      "A condição do bem deve ser uma nota inteira de 1 (péssima) a 5 (ótima).",
+    );
   return value;
 }
 export function isOverdue(

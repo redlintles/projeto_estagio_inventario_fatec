@@ -68,8 +68,8 @@ describe("Modelo institucional e limites de importação", () => {
     expect(result[1].errors.length).toBeGreaterThan(0);
   });
   it("recusa patrimônio repetido e cabeçalho duplicado sem escolher silenciosamente", () => {
-    expect(readSpreadsheet(file([row, row]))[1].errors).toContain(
-      "NroPatrimonio repetido: conciliação ambígua. Revise o arquivo.",
+    expect(readSpreadsheet(file([row, row]))[1].errors.join(" ")).toMatch(
+      /aparece em mais de uma linha/,
     );
     expect(() =>
       readSpreadsheet(

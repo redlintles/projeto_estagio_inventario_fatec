@@ -1,4 +1,9 @@
-import { BadRequestException, Inject, Injectable } from "@nestjs/common";
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
 import { DataSource } from "typeorm";
 import { randomUUID } from "node:crypto";
 import * as S from "../persistence/schemas";
@@ -57,7 +62,7 @@ export class UsersService {
       (input.active === false || (input.role && input.role !== "ADMIN"))
     )
       throw new BadRequestException(
-        "Não remova seu próprio acesso administrativo.",
+        "Você não pode desativar a própria conta nem tirar o próprio perfil de administrador — isso bloquearia seu acesso. Peça a outro administrador para fazer a alteração.",
       );
     const { password, ...fields } = input;
     const targetId = id;
@@ -70,7 +75,10 @@ export class UsersService {
         where: { id: targetId },
         lock: { mode: "pessimistic_write" },
       });
-      if (!target) throw new BadRequestException("Usuário não encontrado.");
+      if (!target)
+        throw new NotFoundException(
+          "Este usuário não foi encontrado. Ele pode ter sido removido; atualize a lista de usuários.",
+        );
       if (
         target.primaryAdmin &&
         (actor.id !== targetId ||

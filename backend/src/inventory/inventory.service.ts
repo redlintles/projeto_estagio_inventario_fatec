@@ -27,7 +27,10 @@ export class InventoryService {
         where: { id: locationId, active: true },
         lock: { mode: "pessimistic_write" },
       });
-      if (!location) throw new BadRequestException("Localização inválida.");
+      if (!location)
+        throw new BadRequestException(
+          "A localização escolhida não existe ou foi inativada. Atualize a lista de localizações e selecione outra.",
+        );
       const policy = await m.getRepository(S.SettingSchema).findOne({
         where: { name: "INVENTARIO_EXCLUSIVO_LOCAL" },
         lock: { mode: "pessimistic_read" },
@@ -73,9 +76,14 @@ export class InventoryService {
     const inventory = await m
       .getRepository(S.InventorySchema)
       .findOne({ where: { id }, lock: { mode: "pessimistic_write" } });
-    if (!inventory) throw new NotFoundException("Inventário não encontrado.");
+    if (!inventory)
+      throw new NotFoundException(
+        "Este inventário não foi encontrado. Ele pode ter sido cancelado e removido; atualize a lista de inventários.",
+      );
     if (inventory.status !== "OPEN")
-      throw new ConflictException("Inventário encerrado.");
+      throw new ConflictException(
+        "Este inventário já foi concluído ou cancelado e não aceita novas conferências. Abra um novo inventário para a sala, se necessário.",
+      );
     this.assertOwner(inventory, actor);
     const asset = await this.assets.locked(
       m,
@@ -88,7 +96,9 @@ export class InventoryService {
         .getRepository(S.InventoryItemSchema)
         .countBy({ inventoryId: id, assetId: asset.id })
     )
-      throw new ConflictException("Ativo já conferido neste inventário.");
+      throw new ConflictException(
+        "Este ativo já foi conferido neste inventário. A primeira conferência foi mantida; para corrigir, registre uma divergência.",
+      );
     const before = { ...asset };
     // Divergências preservam a localização oficial; somente uma conferência explícita a atualiza.
     let divergenceId: string | null = null;
@@ -159,7 +169,7 @@ export class InventoryService {
           previous.payloadHash !== payloadHash
         )
           throw new ConflictException(
-            "Identificador já usado com outros dados.",
+            "Esta conferência já foi enviada antes com dados diferentes (mesmo identificador de operação). O registro original foi mantido; revise a pendência no aplicativo.",
           );
         return previous.result;
       }
@@ -181,7 +191,10 @@ export class InventoryService {
     const inventory = await this.db
       .getRepository(S.InventorySchema)
       .findOneBy({ id });
-    if (!inventory) throw new NotFoundException();
+    if (!inventory)
+      throw new NotFoundException(
+        "Este inventário não foi encontrado. Ele pode ter sido removido; atualize a lista de inventários.",
+      );
     const items = await this.db
       .getRepository(S.InventoryItemSchema)
       .findBy({ inventoryId: id });
@@ -219,10 +232,15 @@ export class InventoryService {
     const inventory = await m
       .getRepository(S.InventorySchema)
       .findOne({ where: { id }, lock: { mode: "pessimistic_write" } });
-    if (!inventory) throw new NotFoundException("Inventário não encontrado.");
+    if (!inventory)
+      throw new NotFoundException(
+        "Este inventário não foi encontrado. Ele pode ter sido cancelado e removido; atualize a lista de inventários.",
+      );
     this.assertOwner(inventory, actor);
     if (inventory.status !== "OPEN")
-      throw new ConflictException("Inventário encerrado ou cancelado.");
+      throw new ConflictException(
+        "Este inventário já foi concluído ou cancelado; não é mais possível marcar bens como não encontrados nele.",
+      );
     if (!inventory.expectedIds.includes(input.assetId))
       throw new BadRequestException(
         "Este bem não pertence à lista esperada deste inventário.",
@@ -232,7 +250,9 @@ export class InventoryService {
         .getRepository(S.InventoryItemSchema)
         .existsBy({ inventoryId: id, assetId: input.assetId })
     )
-      throw new ConflictException("Bem já registrado neste inventário.");
+      throw new ConflictException(
+        "Este bem já tem um resultado registrado neste inventário (encontrado ou não encontrado). O registro anterior foi mantido.",
+      );
     const asset = await m
       .getRepository(S.AssetSchema)
       .findOneByOrFail({ id: input.assetId });
@@ -265,11 +285,16 @@ export class InventoryService {
       const inventory = await m
         .getRepository(S.InventorySchema)
         .findOne({ where: { id }, lock: { mode: "pessimistic_write" } });
-      if (!inventory) throw new NotFoundException();
+      if (!inventory)
+        throw new NotFoundException(
+          "Este inventário não foi encontrado. Atualize a lista de inventários.",
+        );
       this.assertOwner(inventory, actor);
       if (inventory.status === status) return inventory; // Reenvio após perda da resposta.
       if (inventory.status !== "OPEN")
-        throw new ConflictException("Inventário já encerrado ou cancelado.");
+        throw new ConflictException(
+          "Este inventário já foi concluído ou cancelado por outra ação e não pode mudar de situação novamente.",
+        );
       if (requireComplete) {
         const items = await m
           .getRepository(S.InventoryItemSchema)
@@ -304,9 +329,14 @@ export class InventoryService {
       const divergence = await m
         .getRepository(S.DivergenceSchema)
         .findOne({ where: { id }, lock: { mode: "pessimistic_write" } });
-      if (!divergence) throw new NotFoundException();
+      if (!divergence)
+        throw new NotFoundException(
+          "Esta divergência não foi encontrada. Atualize a lista de divergências.",
+        );
       if (divergence.status !== "PENDING")
-        throw new ConflictException("Divergência já tratada.");
+        throw new ConflictException(
+          "Esta divergência já foi resolvida por outro usuário ou em outra aba. Atualize a lista para ver a resolução registrada.",
+        );
       const asset = await this.assets.locked(m, divergence.assetId);
       requireStatus(asset, ["I", "A", "D", "B"]);
       const before = { ...asset };
@@ -316,7 +346,9 @@ export class InventoryService {
             .getRepository(S.LocationSchema)
             .findOneBy({ id: newLocationId, active: true }))
         )
-          throw new BadRequestException();
+          throw new BadRequestException(
+            "A nova localização escolhida não existe ou foi inativada. Selecione outra localização ativa.",
+          );
         asset.locationId = newLocationId;
       }
       divergence.status = "RESOLVED";

@@ -18,7 +18,7 @@ export class AttemptLimiter {
     if (!entry) {
       if (this.entries.size >= this.maximum)
         throw new HttpException(
-          "Limite temporário de autenticação. Aguarde.",
+          "O servidor atingiu o limite temporário de tentativas de login. Aguarde alguns minutos e tente novamente.",
           429,
         );
       entry = { count: 0, until: now + period };
@@ -26,7 +26,7 @@ export class AttemptLimiter {
     }
     if (entry.count >= limit)
       throw new HttpException(
-        "Muitas tentativas. Aguarde para tentar novamente.",
+        `Muitas tentativas de login seguidas. Por segurança, aguarde ${Math.max(1, Math.ceil((entry.until - now) / 60000))} minuto(s) e tente novamente.`,
         429,
       );
     entry.count++;

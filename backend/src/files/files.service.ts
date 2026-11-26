@@ -33,7 +33,11 @@ export class FilesService {
     uploadId?: string,
   ) {
     if (!file || file.size > 8 * 1024 * 1024)
-      throw new BadRequestException("Foto ausente ou maior que 8 MB.");
+      throw new BadRequestException(
+        file
+          ? `A foto tem ${(file.size / 1024 / 1024).toFixed(1)} MB e o limite é 8 MB. Tire a foto com resolução menor ou reduza o arquivo.`
+          : "Nenhuma foto foi recebida. Selecione uma imagem JPEG ou PNG e envie novamente.",
+      );
     let content: Buffer, jpeg: boolean;
     try {
       const image = sharp(file.buffer, {
@@ -53,7 +57,7 @@ export class FilesService {
       ).toBuffer();
     } catch {
       throw new BadRequestException(
-        "Use uma foto JPEG ou PNG válida com até 16 megapixels.",
+        "O arquivo não pôde ser lido como imagem. Envie uma foto JPEG ou PNG válida, com até 16 megapixels (arquivos renomeados, HEIC ou corrompidos não são aceitos).",
       );
     }
     let writtenPath: string | undefined;
@@ -68,18 +72,22 @@ export class FilesService {
             existing.userId !== actor.id ||
             existing.eventId !== (eventId ?? null)
           )
-            throw new ConflictException("Identificador de foto já utilizado.");
+            throw new ConflictException(
+              "Esta foto já foi enviada antes para outro ativo ou por outro usuário (mesmo identificador de envio). Tire a foto novamente.",
+            );
           const stored = await readFile(
             resolve(this.root(), existing.filename),
           );
           if (sha256(stored) !== sha256(content))
             throw new ConflictException(
-              "Identificador de foto usado com outro conteúdo.",
+              "Esta foto já foi enviada antes com uma imagem diferente (mesmo identificador de envio). Tire a foto novamente.",
             );
           return existing;
         }
         if (asset.status === "X")
-          throw new ConflictException("Ativo baixado é somente histórico.");
+          throw new ConflictException(
+            "Este ativo está baixado e serve apenas como histórico; não é possível alterar suas fotos.",
+          );
         // Impede anexar a mesma imagem duas vezes ao mesmo ativo. O conteúdo é
         // comparado após a re-codificação, que é determinística para o mesmo arquivo.
         const duplicate = await this.findSameContent(m, assetId, content);
@@ -97,7 +105,9 @@ export class FilesService {
             .getRepository(S.DivergenceSchema)
             .findOneBy({ id: eventId, assetId }))
         )
-          throw new BadRequestException("Evento não pertence ao ativo.");
+          throw new BadRequestException(
+            "A foto foi associada a uma divergência que não pertence a este ativo. Reabra o ativo e envie a foto novamente.",
+          );
         const filename = `${randomUUID()}.${jpeg ? "jpg" : "png"}`;
         await mkdir(this.root(), { recursive: true });
         writtenPath = resolve(this.root(), filename);
@@ -154,13 +164,21 @@ export class FilesService {
     const reference = await this.db
       .getRepository(S.PhotoSchema)
       .findOneBy({ id });
-    if (!reference) throw new NotFoundException("Foto não encontrada.");
+    if (!reference)
+      throw new NotFoundException(
+        "Esta foto não foi encontrada. Ela pode já ter sido excluída; atualize a página.",
+      );
     const removed = await this.db.transaction(async (m) => {
       const asset = await this.assets.locked(m, reference.assetId);
       const photo = await m.getRepository(S.PhotoSchema).findOneBy({ id });
-      if (!photo) throw new NotFoundException("Foto não encontrada.");
+      if (!photo)
+        throw new NotFoundException(
+          "Esta foto não foi encontrada. Ela pode já ter sido excluída; atualize a página.",
+        );
       if (asset.status === "X")
-        throw new ConflictException("Ativo baixado é somente histórico.");
+        throw new ConflictException(
+          "Este ativo está baixado e serve apenas como histórico; não é possível alterar suas fotos.",
+        );
       // A disponibilização exige foto: depois dela, o ativo não pode ficar sem nenhuma.
       if (
         !["I", "A"].includes(asset.status) &&
@@ -187,7 +205,10 @@ export class FilesService {
   }
   async get(id: string) {
     const photo = await this.db.getRepository(S.PhotoSchema).findOneBy({ id });
-    if (!photo) throw new NotFoundException();
+    if (!photo)
+      throw new NotFoundException(
+        "Esta foto não foi encontrada. Ela pode ter sido excluída; atualize a página.",
+      );
     return { photo, path: resolve(this.root(), photo.filename) };
   }
 }

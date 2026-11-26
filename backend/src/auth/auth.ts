@@ -20,7 +20,11 @@ import {
 } from "./passwords";
 export { hashPassword, verifyPassword } from "./passwords";
 import { AttemptLimiter } from "./rate-limit";
-import { effectivePermissions, Permission } from "./permissions";
+import {
+  effectivePermissions,
+  Permission,
+  permissionName,
+} from "./permissions";
 export const RequireAnyPermissions = (...permissions: Permission[]) =>
   SetMetadata("anyPermissions", permissions);
 export const RequirePermissions = (...permissions: Permission[]) =>
@@ -66,7 +70,9 @@ export class AuthService {
       user?.passwordHash ?? dummyHash,
     );
     if (!user?.active || !validPassword) {
-      throw new UnauthorizedException("Credenciais inválidas.");
+      throw new UnauthorizedException(
+        "E-mail ou senha incorretos, ou a conta está desativada. Confira os dados; se esqueceu a senha, peça ao administrador para redefini-la.",
+      );
     }
     if (!user.passwordHash.startsWith("scrypt-v2:")) {
       const passwordHash = await hashPasswordAsync(password);
@@ -81,7 +87,9 @@ export class AuthService {
         { passwordHash },
       );
       if (!upgraded.affected)
-        throw new UnauthorizedException("Faça login novamente.");
+        throw new UnauthorizedException(
+          "Sua senha foi alterada enquanto você entrava. Entre novamente com a senha atual.",
+        );
     }
     this.limiter.clear(accountKey);
     const actor = {
@@ -150,14 +158,18 @@ export class AuthGuard implements CanActivate {
         email: user.email,
       };
     } catch {
-      throw new UnauthorizedException("Faça login novamente.");
+      throw new UnauthorizedException(
+        "Sua sessão expirou, foi encerrada em outro dispositivo ou sua conta foi alterada pelo administrador. Entre novamente para continuar.",
+      );
     }
     const any = this.reflector.getAllAndOverride<Permission[]>(
       "anyPermissions",
       [context.getHandler(), context.getClass()],
     );
     if (any && !any.some((p) => request.user.permissions.includes(p)))
-      throw new ForbiddenException("Você não tem permissão para esta tarefa.");
+      throw new ForbiddenException(
+        `Seu usuário não tem permissão para esta ação (necessária: ${any.map(permissionName).join(" ou ")}). Peça ao administrador para liberar o acesso.`,
+      );
     const required = this.reflector.getAllAndOverride<Permission[]>(
       "permissions",
       [context.getHandler(), context.getClass()],
@@ -165,7 +177,10 @@ export class AuthGuard implements CanActivate {
     if (required) {
       if (!required.every((p) => request.user.permissions.includes(p)))
         throw new ForbiddenException(
-          "Você não tem permissão para esta tarefa.",
+          `Seu usuário não tem permissão para esta ação (necessária: ${required
+            .filter((p) => !request.user.permissions.includes(p))
+            .map(permissionName)
+            .join(", ")}). Peça ao administrador para liberar o acesso.`,
         );
       return true;
     }
@@ -178,7 +193,9 @@ export class AuthGuard implements CanActivate {
       request.user.role !== "ADMIN" &&
       !roles.includes(request.user.role)
     )
-      throw new ForbiddenException("Seu perfil não permite esta operação.");
+      throw new ForbiddenException(
+        `Seu perfil (${request.user.role}) não permite esta operação; ela é exclusiva de: ${roles.join(", ")}.`,
+      );
     return true;
   }
 }

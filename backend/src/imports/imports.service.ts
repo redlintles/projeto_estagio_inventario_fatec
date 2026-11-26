@@ -50,7 +50,7 @@ export class ImportsService {
         : null;
       if (unitId && !selectedUnit)
         throw new BadRequestException(
-          "Selecione uma unidade ativa cadastrada.",
+          "A unidade escolhida para a importação não existe ou foi inativada. Selecione uma unidade ativa.",
         );
       const comparisonFields = [...officialFields, "unitId"] as const;
       const existingRows = await m
@@ -157,31 +157,38 @@ export class ImportsService {
       const batch = await m
         .getRepository(S.ImportBatchSchema)
         .findOne({ where: { id }, lock: { mode: "pessimistic_write" } });
-      if (!batch || batch.userId !== actor.id) throw new NotFoundException();
+      if (!batch || batch.userId !== actor.id)
+        throw new NotFoundException(
+          "Esta prévia de importação não foi encontrada ou pertence a outro usuário. Envie a planilha novamente.",
+        );
       if (Date.now() - batch.createdAt.getTime() > 86400000)
         throw new ConflictException(
-          "Prévia expirada. Analise a planilha novamente.",
+          "A prévia da importação expirou (validade de 24 horas). Envie a planilha novamente para gerar uma prévia atualizada.",
         );
       if (batch.status !== "PREVIEW")
-        throw new ConflictException("Importação já aplicada.");
+        throw new ConflictException(
+          "Esta importação já foi aplicada. Para importar novas alterações, envie a planilha novamente.",
+        );
       if (
         batch.rows.some(
           (row) => !row.assetId || row.errors.length || !row.differences.length,
         )
       )
         throw new ConflictException(
-          "Reenvie o arquivo para importar automaticamente os registros novos.",
+          "A prévia contém linhas novas, com erros ou sem diferenças que não podem ser decididas aqui. Envie o arquivo novamente para que os registros novos sejam importados automaticamente.",
         );
       if (
         decisions.length !== batch.rows.length ||
         batch.rows.some((row) => !decisions.some((d) => d.line === row.line))
       )
         throw new BadRequestException(
-          "Escolha uma opção para cada conflito antes de salvar.",
+          'Ainda há conflitos sem decisão. Escolha "Aplicar" ou "Manter atual" em cada linha antes de salvar.',
         );
       let imported = 0;
       if (new Set(decisions.map((d) => d.line)).size !== decisions.length)
-        throw new BadRequestException("Decisão duplicada.");
+        throw new BadRequestException(
+          "A mesma linha da planilha recebeu mais de uma decisão. Atualize a página e decida cada linha uma única vez.",
+        );
       const rowsByLine = new Map(batch.rows.map((row) => [row.line, row]));
       for (const decision of [...decisions].sort((a, b) =>
         (rowsByLine.get(a.line)?.assetId ?? "").localeCompare(
@@ -189,11 +196,14 @@ export class ImportsService {
         ),
       )) {
         const row = rowsByLine.get(decision.line);
-        if (!row) throw new BadRequestException("Linha inexistente.");
+        if (!row)
+          throw new BadRequestException(
+            `A linha ${decision.line} não faz parte desta prévia. Atualize a página ou envie a planilha novamente.`,
+          );
         if (decision.action === "SKIP") continue;
         if (row.errors.length)
           throw new BadRequestException(
-            "Corrija as inconsistências antes de importar.",
+            `A linha ${row.line} tem erros (${row.errors.join("; ")}). Corrija a planilha ou escolha \"Manter atual\" para esta linha.`,
           );
         if (row.assetId) {
           const asset = await this.assets.locked(
@@ -205,7 +215,7 @@ export class ImportsService {
           const fields = decision.fields ?? row.differences;
           if (!fields.length)
             throw new BadRequestException(
-              "Selecione um campo ou escolha Manter atual.",
+              `Na linha ${row.line}, marque ao menos um campo para aplicar ou escolha \"Manter atual\".`,
             );
           if (
             fields.some(
@@ -214,7 +224,9 @@ export class ImportsService {
                 !row.differences.includes(f),
             )
           )
-            throw new BadRequestException("Campo não permitido.");
+            throw new BadRequestException(
+              `Na linha ${row.line}, foi escolhido um campo que não pode ser importado ou que não mudou. Atualize a página e refaça a escolha.`,
+            );
           if (
             fields.includes("unitId") &&
             !(await m

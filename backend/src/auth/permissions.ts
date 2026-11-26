@@ -189,5 +189,13 @@ export function assertPermission(
   permission: Permission,
 ) {
   if (!effectivePermissions(actor).includes(permission))
-    throw new ForbiddenException("Você não tem permissão para esta tarefa.");
+    throw new ForbiddenException(
+      `Seu usuário não tem permissão para esta ação (necessária: ${permissionName(permission)}). Peça ao administrador para liberar o acesso.`,
+    );
+}
+
+/** Nome legível de uma permissão, para mensagens de acesso negado. */
+export function permissionName(permission: string) {
+  const entry = permissionCatalog.find((p) => p.key === permission);
+  return entry ? `"${entry.label}"` : permission;
 }

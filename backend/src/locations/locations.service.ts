@@ -47,7 +47,10 @@ export class LocationsService {
       const location = await m
         .getRepository(S.LocationSchema)
         .findOne({ where: { id }, lock: { mode: "pessimistic_write" } });
-      if (!location) throw new NotFoundException("Localização não encontrada.");
+      if (!location)
+        throw new NotFoundException(
+          "Esta localização não foi encontrada. Ela pode ter sido excluída; atualize a lista.",
+        );
       const unitId = input.unitId ?? location.unitId;
       const code = input.code ?? location.code;
       if (input.unitId !== undefined && input.unitId !== location.unitId)
@@ -75,7 +78,10 @@ export class LocationsService {
       const location = await m
         .getRepository(S.LocationSchema)
         .findOne({ where: { id }, lock: { mode: "pessimistic_write" } });
-      if (!location) throw new NotFoundException("Localização não encontrada.");
+      if (!location)
+        throw new NotFoundException(
+          "Esta localização não foi encontrada. Ela pode ter sido excluída; atualize a lista.",
+        );
       const [usage] = (await m.query(
         `SELECT
           (SELECT count(*) FROM assets WHERE "locationId"=$1)::int AS assets,
@@ -110,7 +116,9 @@ export class LocationsService {
         .getRepository(S.UnitSchema)
         .findOneBy({ id: unitId, active: true }))
     )
-      throw new BadRequestException("Selecione uma unidade ativa cadastrada.");
+      throw new BadRequestException(
+        "A unidade escolhida não existe ou foi inativada. Selecione uma unidade ativa na lista.",
+      );
   }
 
   private async requireFreeCode(
