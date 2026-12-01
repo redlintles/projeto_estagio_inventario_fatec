@@ -52,14 +52,18 @@ fun InventoryPanel(
       completed && inventory.optString("status") == "CLOSED" && pending == 0 ->
         "Inventário concluído no servidor."
       completed ->
-        "Conclusão salva no aparelho. Sincronize para concluir no servidor e liberar a sala."
+        "Conclusão salva no aparelho. Sincronize os dados para concluir no servidor e liberar a sala."
       inventory.optString("status") == "CLOSED" -> "Inventário encerrado no servidor."
       open && progress.canComplete ->
-        if (progress.initial) "Leia os bens da sala e toque em Concluir inventário ao terminar."
+        if (progress.initial) "Quando terminar de ler os bens da sala, toque em Concluir inventário."
         else "Todos os bens esperados têm resultado. Leia bens extras, se houver, e conclua."
-      pending == 0 -> "Tudo o que foi salvo está sincronizado."
+      pending == 0 -> "Todos os resultados salvos até agora estão sincronizados."
       else -> "$pending envios pendentes. Os resultados locais estão preservados."
     }
+  val counts =
+    if (progress.initial) "Inventário inicial · ${progress.added.size} bens registrados nesta sala"
+    else
+      "${progress.recorded} de ${progress.total} registrados · ${progress.remaining.size} faltam"
   OutlinedCard(Modifier.fillMaxWidth()) {
     Column(
       Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 12.dp),
@@ -74,14 +78,13 @@ fun InventoryPanel(
             overflow = TextOverflow.Ellipsis,
           )
           Text(
-            if (progress.initial) "Inventário inicial · ${progress.added.size} registrados"
-            else
-              "${progress.recorded} de ${progress.total} registrados · faltam ${progress.remaining.size}",
+            "Iniciado em ${localDateTime(inventory.optString("startedAt"))}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-        if (pending > 0) TextButton(onClick = onSync, enabled = !busy) { Text("Enviar ($pending)") }
+        if (pending > 0)
+          TextButton(onClick = onSync, enabled = !busy) { Text("Enviar ($pending)") }
         Box {
           IconButton(onClick = { menu = true }) {
             Icon(Icons.Filled.MoreVert, contentDescription = "Opções do inventário")
@@ -121,12 +124,22 @@ fun InventoryPanel(
             progress = { progress.fraction },
             modifier = Modifier.fillMaxWidth(),
           )
+        Text(counts, style = MaterialTheme.typography.bodyMedium)
         if (!compact) {
           if (!progress.initial)
             Text(
               "${progress.found.size} encontrados · ${progress.notFound.size} não encontrados" +
-                if (progress.added.isNotEmpty()) " · ${progress.added.size} extras" else "",
+                if (progress.added.isNotEmpty())
+                  " · ${progress.added.size} bens fora da lista adicionados a esta sala"
+                else "",
               style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          if (progress.initial && progress.added.isEmpty() && active)
+            Text(
+              "Nenhum bem tinha esta sala como localização quando o inventário começou. Leia cada bem encontrado e confirme a conferência: ele passará a constar nesta localização.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           Text(status, style = MaterialTheme.typography.bodyMedium)
           operations
@@ -139,15 +152,21 @@ fun InventoryPanel(
                 color = MaterialTheme.colorScheme.error,
               )
             }
-          if (active && progress.canComplete)
+          if (active) {
             Button(
               onClick = onComplete,
-              enabled = canManage && !busy,
+              enabled = canManage && !busy && progress.canComplete,
               modifier = Modifier.fillMaxWidth(),
             ) {
               Text("Concluir inventário")
             }
-          if (!active)
+            if (!progress.canComplete)
+              Text(
+                "Para concluir, registre os ${progress.remaining.size} bens que faltam (leitura ou Não encontrei).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+          } else
             OutlinedButton(onClick = onNext, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
               Text("Escolher outro inventário / localização")
             }

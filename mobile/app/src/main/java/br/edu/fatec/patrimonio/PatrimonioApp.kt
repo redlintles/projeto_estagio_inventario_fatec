@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -29,6 +30,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -440,6 +442,24 @@ fun PatrimonioApp() {
       message = "Foto salva para envio. Acompanhe em Pendências."
     }
   }
+  fun openInventory(chosenId: String) {
+    selected = null
+    photoPath?.let { File(it).delete() }
+    photoPath = null
+    work {
+      val cached = inventories.find { i -> i.optString("id") == chosenId }
+      val detail =
+        try {
+          withContext(Dispatchers.IO) { JSONObject(Api(session).request("inventories/$chosenId")) }
+        } catch (e: Exception) {
+          cached?.takeIf { row -> row.has("items") } ?: throw e
+        }
+      inventories = inventories.map { row -> if (row.optString("id") == chosenId) detail else row }
+      store.cache("inventories", JSONArray(inventories))
+      inventoryId = chosenId
+      locationId = detail.optString("locationId")
+    }
+  }
   if (completeInventoryDialog)
     AlertDialog(
       onDismissRequest = { completeInventoryDialog = false },
@@ -755,8 +775,15 @@ fun PatrimonioApp() {
           },
           dismissButton = { TextButton(onClick = { showDetails = false }) { Text("Fechar") } },
         )
+      // A coluna ocupa ao menos a altura visível: estados vazios usam o espaço livre (weight)
+      // em vez de deixar a tela com conteúdo só no topo.
+      BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+      val viewport = maxHeight
       Column(
-        Modifier.weight(1f).verticalScroll(contentScroll).padding(20.dp),
+        Modifier.fillMaxWidth()
+          .verticalScroll(contentScroll)
+          .heightIn(min = viewport)
+          .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
         if (!logged) {
@@ -925,7 +952,7 @@ fun PatrimonioApp() {
                 )
               SectionCard(
                 "Preparar a conferência",
-                "Selecione uma sala e um inventário aberto, ou crie um novo enquanto estiver online.",
+                "Escolha a sala para iniciar um inventário novo (requer conexão) ou retome um aberto abaixo.",
               ) {
                 SelectField(
                   "Localização",
@@ -961,44 +988,55 @@ fun PatrimonioApp() {
                 ) {
                   Text("Preparar novo inventário")
                 }
-                SelectField(
-                  "Inventário aberto",
-                  inventories
-                    .filter {
-                      it.optString("status") == "OPEN" &&
-                        (it.optString("userId") == session.userId || session.role == "ADMIN") &&
-                        (locationId.isBlank() || it.optString("locationId") == locationId)
+              }
+              val openInventories =
+                inventories.filter {
+                  it.optString("status") == "OPEN" &&
+                    (it.optString("userId") == session.userId || session.role == "ADMIN") &&
+                    (locationId.isBlank() || it.optString("locationId") == locationId)
+                }
+              if (openInventories.isNotEmpty()) {
+                Text(
+                  if (locationId.isBlank()) "Retomar inventário aberto"
+                  else "Inventários abertos nesta sala",
+                  style = MaterialTheme.typography.titleMedium,
+                )
+                openInventories.take(10).forEach { inv ->
+                  OutlinedCard(
+                    onClick = { openInventory(inv.getString("id")) },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                  ) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                      Column(Modifier.weight(1f)) {
+                        Text(
+                          locations
+                            .find { it.optString("id") == inv.optString("locationId") }
+                            ?.let { locationLabel(it, units) } ?: "Localização",
+                          style = MaterialTheme.typography.titleSmall,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                          "Iniciado em ${localDateTime(inv.optString("startedAt"))}",
+                          style = MaterialTheme.typography.bodySmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                      }
+                      Text(
+                        "Retomar",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                      )
                     }
-                    .map {
-                      it.getString("id") to
-                        "${locations.find { l -> l.optString("id")==it.optString("locationId") }?.optString("description") ?: "Localização"} · ${localDateTime(it.optString("startedAt"))}"
-                    },
-                  inventoryId,
-                ) {
-                  selected = null
-                  photoPath?.let { path -> File(path).delete() }
-                  photoPath = null
-                  val chosenId = it
-                  work {
-                    val cached = inventories.find { i -> i.optString("id") == chosenId }
-                    val detail =
-                      try {
-                        withContext(Dispatchers.IO) {
-                          JSONObject(Api(session).request("inventories/$chosenId"))
-                        }
-                      } catch (e: Exception) {
-                        cached?.takeIf { row -> row.has("items") } ?: throw e
-                      }
-                    inventories =
-                      inventories.map { row ->
-                        if (row.optString("id") == chosenId) detail else row
-                      }
-                    store.cache("inventories", JSONArray(inventories))
-                    inventoryId = chosenId
-                    locationId = detail.optString("locationId")
                   }
                 }
-              }
+              } else
+                EmptyState(
+                  "✓",
+                  "Nenhum inventário aberto",
+                  "Escolha a localização acima e toque em Preparar novo inventário. Depois de preparado, a conferência funciona sem internet.",
+                )
             }
             if (tab == "Inventário" && currentInventory != null && currentInventory.has("items")) {
               InventoryPanel(
@@ -1042,13 +1080,56 @@ fun PatrimonioApp() {
                 busy,
                 onMissing = { missingAssetId = it },
               )
+              val readings = inventoryOperations.filter { it.assetId.isNotBlank() }.reversed()
+              if (readings.isNotEmpty())
+                SectionCard(
+                  "Lidos neste inventário",
+                  "${readings.size} registros neste aparelho · mais recentes primeiro",
+                ) {
+                  readings.take(5).forEach { op ->
+                    Column(Modifier.fillMaxWidth()) {
+                      Text(
+                        op.label.ifBlank { "Bem registrado" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                      Text(
+                        syncStateLabel(op.state),
+                        style = MaterialTheme.typography.bodySmall,
+                        color =
+                          if (op.state in listOf("CONFLICT", "ERROR", "PHOTO_ERROR", "BLOCKED"))
+                            MaterialTheme.colorScheme.error
+                          else MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
+                  }
+                  if (readings.size > 5)
+                    TextButton(onClick = { tab = "Pendências" }) { Text("Ver todos em Pendências") }
+                }
+              else if (progress.remaining.isEmpty())
+                EmptyState(
+                  "▣",
+                  "Nenhum bem lido ainda",
+                  "Aponte a câmera para a etiqueta ou digite o patrimônio na barra abaixo.",
+                  "Ler etiqueta com a câmera",
+                  enabled = !busy,
+                ) {
+                  keyboard?.hide()
+                  scanner = true
+                }
             }
             if (selected == null && candidates.isEmpty() && tab == "Identificar")
-              Text(
-                "Digite o código na barra inferior ou toque em Câmera para ler a etiqueta. Os dados do bem aparecem aqui.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
+              EmptyState(
+                "▣",
+                "Identificar um bem",
+                "Leia a etiqueta ou digite o código na barra abaixo para ver patrimônio, unidade, localização e situação, e coletar uma foto.",
+                "Ler etiqueta com a câmera",
+                enabled = !busy,
+              ) {
+                keyboard?.hide()
+                scanner = true
+              }
             if (candidates.isNotEmpty())
               SectionCard(
                 "Código compartilhado",
@@ -1211,6 +1292,7 @@ fun PatrimonioApp() {
           }
         }
       }
+      }
       if (
         logged &&
           (tab == "Identificar" ||
@@ -1342,6 +1424,53 @@ fun PatrimonioApp() {
             }
           }
         }
+    }
+  }
+}
+
+/** Estado vazio centralizado no espaço livre da tela (requer coluna com altura mínima). */
+@Composable
+fun ColumnScope.EmptyState(
+  symbol: String,
+  title: String,
+  text: String,
+  action: String? = null,
+  enabled: Boolean = true,
+  onAction: () -> Unit = {},
+) {
+  Column(
+    Modifier.fillMaxWidth().weight(1f).padding(vertical = 24.dp),
+    verticalArrangement = Arrangement.Center,
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    Surface(
+      shape = CircleShape,
+      color = MaterialTheme.colorScheme.primaryContainer,
+      modifier = Modifier.size(80.dp),
+    ) {
+      Box(contentAlignment = Alignment.Center) {
+        Text(
+          symbol,
+          style = MaterialTheme.typography.headlineLarge,
+          color = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+      }
+    }
+    Spacer(Modifier.height(16.dp))
+    Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+    Spacer(Modifier.height(6.dp))
+    Text(
+      text,
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      textAlign = TextAlign.Center,
+      modifier = Modifier.widthIn(max = 320.dp),
+    )
+    if (action != null) {
+      Spacer(Modifier.height(20.dp))
+      Button(onClick = onAction, enabled = enabled, modifier = Modifier.heightIn(min = 52.dp)) {
+        Text(action)
+      }
     }
   }
 }
