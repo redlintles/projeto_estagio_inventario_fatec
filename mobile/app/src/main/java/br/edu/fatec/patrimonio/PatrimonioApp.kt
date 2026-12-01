@@ -4,12 +4,18 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
@@ -18,8 +24,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -39,7 +49,9 @@ fun PatrimonioApp() {
   val store = remember { LocalStore(context) }
   val scope = rememberCoroutineScope()
   var logged by remember { mutableStateOf(session.token.isNotBlank()) }
-  var url by remember { mutableStateOf(session.apiUrl) }
+  var serverUrl by remember { mutableStateOf(session.apiUrl) }
+  var settingsOpen by rememberSaveable { mutableStateOf(false) }
+  val keyboard = LocalSoftwareKeyboardController.current
   var email by remember { mutableStateOf("") }
   var password by remember { mutableStateOf("") }
   var message by remember { mutableStateOf("") }
@@ -59,7 +71,6 @@ fun PatrimonioApp() {
       else if (session.can("assets.view")) "Identificar" else "Ajuda"
     )
   }
-  var accountMenu by remember { mutableStateOf(false) }
   val contentScroll = rememberScrollState()
   var refresh by remember { mutableIntStateOf(0) }
   var assets by remember { mutableStateOf(store.snapshot("assets").objects()) }
@@ -88,7 +99,6 @@ fun PatrimonioApp() {
     ) {
       mutableStateOf<JSONObject?>(null)
     }
-  var baseExpanded by rememberSaveable { mutableStateOf(false) }
   var scanner by remember { mutableStateOf(false) }
   var divergenceType by rememberSaveable { mutableStateOf("") }
   var found by rememberSaveable { mutableStateOf("") }
@@ -242,6 +252,63 @@ fun PatrimonioApp() {
       }
     scanner = false
   }
+  /** Limpa o bem em revisão e volta para a barra de leitura. */
+  fun resetReading() {
+    photoPath?.let { File(it).delete() }
+    photoPath = null
+    selected = null
+    candidates = emptyList()
+    evaluated = false
+    condition = 3
+    divergenceType = ""
+    found = ""
+    notes = ""
+    code = ""
+  }
+  /**
+   * Encerra a sessão preservando a fila. Com [newServer], troca o endereço depois de tentar revogar
+   * a sessão no servidor anterior.
+   */
+  fun signOut(newServer: String? = null) {
+    work {
+      val revoked =
+        withContext(Dispatchers.IO) {
+          try {
+            Api(session).request("auth/logout", JSONObject())
+            true
+          } catch (e: ApiFailure) {
+            e.status == 401
+          } catch (_: Exception) {
+            false
+          }
+        }
+      session.token = ""
+      logged = false
+      assets = emptyList()
+      locations = emptyList()
+      units = emptyList()
+      inventories = emptyList()
+      store.clearSnapshots()
+      resetReading()
+      lastRefresh = ""
+      scanner = false
+      inventoryId = ""
+      locationId = ""
+      if (newServer != null) {
+        session.apiUrl = newServer
+        serverUrl = session.apiUrl
+      }
+      settingsOpen = false
+      message =
+        when {
+          newServer != null ->
+            "Servidor alterado para ${session.apiUrl}. Entre com sua conta neste servidor."
+          revoked -> "Sessões da conta encerradas no servidor. Pendências preservadas."
+          else ->
+            "Saída local concluída sem conexão. As sessões do servidor expiram ou podem ser revogadas pelo administrador. Pendências preservadas."
+        }
+    }
+  }
   LaunchedEffect(logged) {
     if (logged) {
       while (true) {
@@ -326,6 +393,52 @@ fun PatrimonioApp() {
     refresh++
     SyncWorker.schedule(context)
     message = "Conclusão salva. Sincronize para concluir no servidor e liberar a sala."
+  }
+  fun confirmReading(asset: JSONObject) {
+    if (store.hasReading(session.userId, inventoryId, asset.getString("id"))) {
+      message = "Este ativo já tem uma conferência registrada localmente."
+      return
+    }
+    val input =
+      JSONObject()
+        .put("assetId", asset.getString("id"))
+        .put("expectedVersion", asset.getInt("version"))
+        .put("observedAt", Instant.now().toString())
+    if (evaluated && divergenceType.isBlank()) input.put("condition", condition)
+    if (divergenceType.isNotBlank())
+      input.put(
+        "divergence",
+        JSONObject().put("type", divergenceType).put("foundDescription", found).put("notes", notes),
+      )
+    store.queue(
+      session.userId,
+      inventoryId,
+      asset.getString("id"),
+      input,
+      photoPath,
+      "${asset.optString("patrimony")} · ${asset.optString("description")}",
+    )
+    SyncWorker.schedule(context)
+    // A foto agora pertence à fila: não pode ser apagada pelo resetReading().
+    photoPath = null
+    resetReading()
+    refresh++
+    message = "Conferência salva no aparelho. Será sincronizada quando houver conexão."
+  }
+  fun savePhoto(asset: JSONObject) {
+    work {
+      store.queue(
+        session.userId,
+        "",
+        asset.getString("id"),
+        JSONObject(),
+        photoPath,
+        "${asset.optString("patrimony")} · ${asset.optString("description")}",
+      )
+      photoPath = null
+      SyncWorker.schedule(context)
+      message = "Foto salva para envio. Acompanhe em Pendências."
+    }
   }
   if (completeInventoryDialog)
     AlertDialog(
@@ -449,6 +562,9 @@ fun PatrimonioApp() {
     }
   DisposableEffect(Unit) { onDispose { store.close() } }
   LaunchedEffect(tab) { contentScroll.scrollTo(0) }
+  LaunchedEffect(selected?.optString("id")) {
+    if (selected != null) contentScroll.animateScrollTo(0)
+  }
   archiveOperation?.let { operation ->
     AlertDialog(
       onDismissRequest = { archiveOperation = null },
@@ -502,66 +618,62 @@ fun PatrimonioApp() {
       }
     }
   }
+  BackHandler(enabled = settingsOpen) { settingsOpen = false }
+  if (settingsOpen) {
+    SettingsScreen(
+      session = session,
+      currentServer = serverUrl,
+      logged = logged,
+      busy = busy,
+      message = message,
+      assetCount = assets.size,
+      lastRefresh = lastRefresh,
+      pendingCount =
+        if (logged)
+          store.operations(session.userId).count { it.state != "SYNCED" && it.state != "DISCARDED" }
+        else 0,
+      onSaveServer = {
+        session.apiUrl = it
+        serverUrl = session.apiUrl
+        message = "Servidor salvo: ${session.apiUrl}"
+      },
+      onChangeServerLoggedIn = { signOut(it) },
+      onRefreshBase = {
+        work {
+          reload()
+          message = "Base local atualizada."
+        }
+      },
+      onSync = {
+        SyncWorker.schedule(context)
+        refresh++
+        message = "Sincronização agendada. Consulte as pendências."
+      },
+      onSignOut = { signOut() },
+      onClose = { settingsOpen = false },
+    )
+    return
+  }
   Scaffold(
     topBar = {
       Surface(tonalElevation = 2.dp) {
         Row(
-          Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+          Modifier.fillMaxWidth()
+            .statusBarsPadding()
+            .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
         ) {
           Column(Modifier.weight(1f)) {
             Text("Patrimônio Fatec", style = MaterialTheme.typography.titleLarge)
             Text(
               if (logged) tab else "Acesso ao sistema",
               style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
-          if (logged)
-            Box {
-              TextButton(onClick = { accountMenu = true }) { Text("Conta") }
-              DropdownMenu(expanded = accountMenu, onDismissRequest = { accountMenu = false }) {
-                DropdownMenuItem(
-                  text = { Text("Sair da conta") },
-                  onClick = {
-                    accountMenu = false
-                    work {
-                      val revoked =
-                        withContext(Dispatchers.IO) {
-                          try {
-                            Api(session).request("auth/logout", JSONObject())
-                            true
-                          } catch (e: ApiFailure) {
-                            e.status == 401
-                          } catch (_: Exception) {
-                            false
-                          }
-                        }
-                      session.token = ""
-                      logged = false
-                      assets = emptyList()
-                      locations = emptyList()
-                      units = emptyList()
-                      inventories = emptyList()
-                      store.clearSnapshots()
-                      selected = null
-                      candidates = emptyList()
-                      photoPath?.let { File(it).delete() }
-                      photoPath = null
-                      lastRefresh = ""
-                      scanner = false
-                      inventoryId = ""
-                      locationId = ""
-                      message =
-                        if (revoked)
-                          "Sessões da conta encerradas no servidor. Pendências preservadas."
-                        else
-                          "Saída local concluída sem conexão. As sessões do servidor expiram ou podem ser revogadas pelo administrador. Pendências preservadas."
-                    }
-                  },
-                )
-              }
-            }
+          IconButton(onClick = { settingsOpen = true }) {
+            Icon(Icons.Filled.Settings, contentDescription = "Configurações")
+          }
         }
       }
     },
@@ -652,36 +764,34 @@ fun PatrimonioApp() {
             "Entrar na sua conta",
             "Conecte-se para baixar a base e preparar o inventário. As conferências poderão ser feitas offline depois.",
           )
-          Text("Servidor", style = MaterialTheme.typography.titleMedium)
-          OutlinedTextField(
-            url,
-            { url = it },
-            label = { Text("Endereço da API") },
-            modifier = Modifier.fillMaxWidth(),
-            supportingText = {
-              Text(
-                "Instalação LAN: http://IP_DO_PC:8080/api. Demo: porta 3000. O endereço 10.0.2.2 é apenas para emulador."
-              )
-            },
-            singleLine = true,
-          )
-          OutlinedButton(
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = {
-              work {
-                withContext(Dispatchers.IO) { Api(session, url).request("health") }
-                message = "Servidor acessível. Entre com sua conta para preparar a coleta."
+          OutlinedCard(Modifier.fillMaxWidth()) {
+            Row(
+              Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(Modifier.weight(1f)) {
+                Text(
+                  "Servidor",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                  serverUrl,
+                  style = MaterialTheme.typography.bodyMedium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
               }
-            },
-          ) {
-            Text("Testar conexão com servidor")
+              TextButton(onClick = { settingsOpen = true }) { Text("Alterar") }
+            }
           }
-          Text("Credenciais", style = MaterialTheme.typography.titleMedium)
           OutlinedTextField(
             email,
             { email = it },
             label = { Text("E-mail") },
+            singleLine = true,
+            keyboardOptions =
+              KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
             modifier = Modifier.fillMaxWidth(),
           )
           OutlinedTextField(
@@ -689,6 +799,9 @@ fun PatrimonioApp() {
             { password = it },
             label = { Text("Senha") },
             visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            keyboardOptions =
+              KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             modifier = Modifier.fillMaxWidth(),
           )
           Button(
@@ -696,7 +809,6 @@ fun PatrimonioApp() {
             enabled = !busy,
             onClick = {
               work {
-                session.apiUrl = url
                 val login =
                   withContext(Dispatchers.IO) {
                     JSONObject(
@@ -727,46 +839,13 @@ fun PatrimonioApp() {
             Text("Entrar")
           }
         } else {
-          if (tab == "Inventário" || tab == "Identificar") {
-            SectionCard(
-              "Base e sincronização",
-              "${assets.size} bens na base local · ${if(lastRefresh.isBlank()) "ainda não atualizada" else localDateTime(lastRefresh)}",
-            ) {
-              TextButton(onClick = { baseExpanded = !baseExpanded }) {
-                Text(if (baseExpanded) "Recolher controles" else "Atualizar base e sincronizar")
-              }
-              if (baseExpanded) {
-                Text(
-                  "Atualize com conexão antes de iniciar a conferência.",
-                  style = MaterialTheme.typography.bodyMedium,
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                  OutlinedButton(
-                    modifier = Modifier.weight(1f),
-                    enabled = !busy,
-                    onClick = {
-                      work {
-                        reload()
-                        message = "Base local atualizada."
-                      }
-                    },
-                  ) {
-                    Text("Atualizar base")
-                  }
-                  OutlinedButton(
-                    modifier = Modifier.weight(1f),
-                    enabled = !busy,
-                    onClick = {
-                      SyncWorker.schedule(context)
-                      message = "Sincronização agendada. Consulte as pendências."
-                    },
-                  ) {
-                    Text("Sincronizar")
-                  }
-                }
+          if ((tab == "Inventário" || tab == "Identificar") && selected == null)
+            BaseStatusRow(assets.size, lastRefresh, busy) {
+              work {
+                reload()
+                message = "Base local atualizada."
               }
             }
-          }
           if (tab == "Ajuda") {
             MobileHelp()
           } else if (tab == "Pendências") {
@@ -845,7 +924,7 @@ fun PatrimonioApp() {
                   "Sua conta não possui a tarefa de realizar inventários. Solicite ao administrador; as pendências existentes serão preservadas."
                 )
               SectionCard(
-                "1 Preparar a conferência",
+                "Preparar a conferência",
                 "Selecione uma sala e um inventário aberto, ou crie um novo enquanto estiver online.",
               ) {
                 SelectField(
@@ -945,47 +1024,8 @@ fun PatrimonioApp() {
                   selected = null
                   code = ""
                 },
+                compact = selected != null,
               )
-            }
-            SectionCard(
-              if (tab == "Inventário") "2 Identificar o bem" else "Identificar e fotografar",
-              "Digite o patrimônio ou leia a etiqueta pela câmera.",
-            ) {
-              Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                OutlinedTextField(
-                  code,
-                  {
-                    code = it
-                    selected = null
-                    candidates = emptyList()
-                    photoPath?.let { path -> File(path).delete() }
-                    photoPath = null
-                  },
-                  enabled = !busy,
-                  label = { Text("Código de barras / patrimônio") },
-                  modifier = Modifier.weight(1f),
-                )
-                Button(
-                  enabled = code.isNotBlank() && !busy && (tab != "Inventário" || collecting),
-                  onClick = { lookup(code) },
-                ) {
-                  Text("Buscar")
-                }
-              }
-              Button(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                enabled = !busy && (tab != "Inventário" || collecting),
-                onClick = { scanner = true },
-              ) {
-                Text("Ler com câmera")
-              }
-              if (tab == "Inventário" && inventoryId.isBlank())
-                Text("Selecione um inventário aberto antes de iniciar a leitura.")
-              else if (tab == "Inventário" && currentInventory != null && completeRequested)
-                Text("Conclusão solicitada: novas leituras exigem outro inventário.")
             }
             if (
               tab == "Inventário" &&
@@ -1003,10 +1043,11 @@ fun PatrimonioApp() {
                 onMissing = { missingAssetId = it },
               )
             }
-            if (selected == null && tab == "Identificar")
+            if (selected == null && candidates.isEmpty() && tab == "Identificar")
               Text(
-                "A identificação do bem e a coleta de foto aparecerão abaixo da busca.",
+                "Digite o código na barra inferior ou toque em Câmera para ler a etiqueta. Os dados do bem aparecem aqui.",
                 style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             if (candidates.isNotEmpty())
               SectionCard(
@@ -1034,7 +1075,7 @@ fun PatrimonioApp() {
               Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                   Text(
-                    if (tab == "Inventário") "3 Conferir e registrar" else "Dados do ativo",
+                    if (tab == "Inventário") "Conferir e registrar" else "Dados do ativo",
                     style = MaterialTheme.typography.labelLarge,
                   )
                   Text(asset.getString("description"), style = MaterialTheme.typography.titleLarge)
@@ -1163,92 +1204,6 @@ fun PatrimonioApp() {
                         Text(if (photoPath == null) "Capturar foto" else "Foto registrada")
                       }
                     }
-                    if (tab == "Inventário" && session.can("inventories.manage"))
-                      Button(
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled =
-                          collecting &&
-                            canManageInventory &&
-                            canCollect(asset.optString("status")) &&
-                            inventories.any {
-                              it.optString("id") == inventoryId && it.optString("status") == "OPEN"
-                            } &&
-                            !busy &&
-                            (divergenceType.isBlank() ||
-                              (session.can("photos.upload") &&
-                                found.isNotBlank() &&
-                                photoPath != null)),
-                        onClick = {
-                          if (store.hasReading(session.userId, inventoryId, asset.getString("id")))
-                            message = "Este ativo já tem uma conferência registrada localmente."
-                          else {
-                            val input =
-                              JSONObject()
-                                .put("assetId", asset.getString("id"))
-                                .put("expectedVersion", asset.getInt("version"))
-                                .put("observedAt", Instant.now().toString())
-                            if (evaluated && divergenceType.isBlank())
-                              input.put("condition", condition)
-                            if (divergenceType.isNotBlank())
-                              input.put(
-                                "divergence",
-                                JSONObject()
-                                  .put("type", divergenceType)
-                                  .put("foundDescription", found)
-                                  .put("notes", notes),
-                              )
-                            store.queue(
-                              session.userId,
-                              inventoryId,
-                              asset.getString("id"),
-                              input,
-                              photoPath,
-                              "${asset.optString("patrimony")} · ${asset.optString("description")}",
-                            )
-                            SyncWorker.schedule(context)
-                            selected = null
-                            evaluated = false
-                            condition = 3
-                            code = ""
-                            photoPath = null
-                            divergenceType = ""
-                            found = ""
-                            notes = ""
-                            refresh++
-                            message =
-                              "Conferência salva no aparelho. Será sincronizada quando houver conexão."
-                          }
-                        },
-                      ) {
-                        Text("Confirmar conferência")
-                      }
-                    if (
-                      tab == "Identificar" &&
-                        session.can("photos.upload") &&
-                        canCollect(asset.optString("status"))
-                    ) {
-                      Button(
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !busy && photoPath != null,
-                        onClick = {
-                          work {
-                            store.queue(
-                              session.userId,
-                              "",
-                              asset.getString("id"),
-                              JSONObject(),
-                              photoPath,
-                              "${asset.optString("patrimony")} · ${asset.optString("description")}",
-                            )
-                            photoPath = null
-                            SyncWorker.schedule(context)
-                            message = "Foto salva para envio. Acompanhe em Pendências."
-                          }
-                        },
-                      ) {
-                        Text("Salvar foto para envio")
-                      }
-                    }
                   }
                 }
               }
@@ -1256,6 +1211,163 @@ fun PatrimonioApp() {
           }
         }
       }
+      if (
+        logged &&
+          (tab == "Identificar" ||
+            (tab == "Inventário" && currentInventory != null && currentInventory.has("items")))
+      )
+        Surface(tonalElevation = 3.dp, shadowElevation = 8.dp) {
+          Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            val asset = selected
+            if (asset != null) {
+              val canRegister =
+                tab == "Inventário" &&
+                  session.can("inventories.manage") &&
+                  canCollect(asset.optString("status"))
+              val canSavePhoto =
+                tab == "Identificar" &&
+                  session.can("photos.upload") &&
+                  canCollect(asset.optString("status"))
+              val divergenceReady =
+                divergenceType.isBlank() ||
+                  (session.can("photos.upload") && found.isNotBlank() && photoPath != null)
+              if (canRegister && !divergenceReady)
+                Text(
+                  "Para registrar a divergência, informe a descrição encontrada e capture uma foto.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              if (canSavePhoto && photoPath == null)
+                Text(
+                  "Capture a foto no cartão acima para poder salvar.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                  onClick = { resetReading() },
+                  enabled = !busy,
+                  modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                ) {
+                  Text("Nova leitura", maxLines = 1)
+                }
+                if (canRegister)
+                  Button(
+                    onClick = { confirmReading(asset) },
+                    enabled =
+                      collecting &&
+                        canManageInventory &&
+                        inventories.any {
+                          it.optString("id") == inventoryId && it.optString("status") == "OPEN"
+                        } &&
+                        !busy &&
+                        divergenceReady,
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                  ) {
+                    Text("Confirmar", maxLines = 1)
+                  }
+                if (canSavePhoto)
+                  Button(
+                    onClick = { savePhoto(asset) },
+                    enabled = !busy && photoPath != null,
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                  ) {
+                    Text("Salvar foto", maxLines = 1)
+                  }
+              }
+            } else {
+              val readingAllowed = tab != "Inventário" || collecting
+              val canSearch = code.isNotBlank() && !busy && readingAllowed
+              if (!readingAllowed)
+                Text(
+                  if (completeRequested)
+                    "Conclusão solicitada: novas leituras exigem outro inventário."
+                  else "Este inventário não aceita novas leituras.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                OutlinedTextField(
+                  value = code,
+                  onValueChange = {
+                    code = it
+                    candidates = emptyList()
+                  },
+                  enabled = !busy && readingAllowed,
+                  singleLine = true,
+                  placeholder = {
+                    Text("Código ou patrimônio", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  },
+                  trailingIcon = {
+                    IconButton(
+                      onClick = {
+                        keyboard?.hide()
+                        lookup(code)
+                      },
+                      enabled = canSearch,
+                    ) {
+                      Icon(Icons.Filled.Search, contentDescription = "Buscar")
+                    }
+                  },
+                  keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                  keyboardActions =
+                    KeyboardActions(
+                      onSearch = {
+                        if (canSearch) {
+                          keyboard?.hide()
+                          lookup(code)
+                        }
+                      }
+                    ),
+                  modifier = Modifier.weight(1f),
+                )
+                Button(
+                  onClick = {
+                    keyboard?.hide()
+                    scanner = true
+                  },
+                  enabled = !busy && readingAllowed,
+                  modifier = Modifier.height(56.dp),
+                  contentPadding = PaddingValues(horizontal = 18.dp),
+                ) {
+                  Text("Câmera")
+                }
+              }
+            }
+          }
+        }
+    }
+  }
+}
+
+@Composable
+fun BaseStatusRow(count: Int, lastRefresh: String, busy: Boolean, onRefresh: () -> Unit) {
+  Surface(
+    color =
+      if (lastRefresh.isBlank()) MaterialTheme.colorScheme.errorContainer
+      else MaterialTheme.colorScheme.surfaceVariant,
+    shape = MaterialTheme.shapes.medium,
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Row(
+      Modifier.padding(start = 14.dp, end = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        if (lastRefresh.isBlank()) "Base local ainda não atualizada"
+        else "$count bens · base de ${localDateTime(lastRefresh)}",
+        style = MaterialTheme.typography.bodySmall,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
+      TextButton(onClick = onRefresh, enabled = !busy) { Text("Atualizar") }
     }
   }
 }

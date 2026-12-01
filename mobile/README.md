@@ -27,7 +27,7 @@ Na raiz, execute `npm start` e informe no app debug `http://IP_DO_PC:3000/api`. 
 
 ## Organização das telas
 
-A navegação inferior mantém Inventário, Identificar, Pendências e Ajuda acessíveis. Inventário separa preparação da sala, identificação do bem e registro do resultado. A atualização da base e a sincronização ficam agrupadas, e Conta no cabeçalho permite sair mantendo a fila. Ajuda contém instruções locais, disponíveis sem conexão após o login.
+A navegação inferior mantém Inventário, Identificar, Pendências e Ajuda acessíveis. Inventário separa preparação da sala, identificação do bem e registro do resultado. A busca por código e o botão Câmera ficam fixos numa barra inferior; depois da leitura, a mesma barra mostra Confirmar (ou Salvar foto) e Nova leitura. Configurações (engrenagem no cabeçalho) reúne o endereço do servidor, a atualização da base, a sincronização e a saída da conta. Ajuda contém instruções locais, disponíveis sem conexão após o login.
 
 
 ## Papel do aplicativo e compatibilidade atual

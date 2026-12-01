@@ -1,9 +1,13 @@
 package br.edu.fatec.patrimonio
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
@@ -20,6 +24,7 @@ fun InventoryPanel(
   onCancel: () -> Unit,
   onSync: () -> Unit,
   onNext: () -> Unit,
+  compact: Boolean = false,
 ) {
   val cancel =
     operations.find {
@@ -34,80 +39,119 @@ fun InventoryPanel(
   // Concluído = comando explícito do usuário ou sessão já fechada no servidor.
   val completed = !cancelled && (complete != null || inventory.optString("status") == "CLOSED")
   val open = inventory.optString("status") == "OPEN"
-  SectionCard(
-    "Inventário atual · $locationName",
-    "Iniciado em ${localDateTime(inventory.optString("startedAt"))}",
-  ) {
-    if (progress.initial) {
-      Text("Inventário inicial", style = MaterialTheme.typography.titleMedium)
-      Text(
-        "Nenhum bem tinha esta sala como localização quando o inventário começou. Leia cada bem encontrado e confirme a conferência: ele passará a constar nesta localização."
-      )
-      Text("${progress.added.size} bens registrados nesta sala")
-    } else {
-      Text("${progress.found.size} encontrados · ${progress.notFound.size} não encontrados")
-      LinearProgressIndicator(progress = { progress.fraction }, modifier = Modifier.fillMaxWidth())
-      Text(
-        "${progress.recorded} de ${progress.total} registrados · ${progress.remaining.size} faltam"
-      )
-      if (progress.added.isNotEmpty())
-        Text("${progress.added.size} bens fora da lista adicionados a esta sala")
+  val active = !cancelled && !completed && open
+  var menu by remember { mutableStateOf(false) }
+  val status =
+    when {
+      cancelled && cancel?.state == "SYNCED" -> "Cancelamento sincronizado. A sala foi liberada."
+      cancelled && inventory.optString("status") == "CANCELLED" ->
+        "Inventário cancelado no servidor."
+      cancelled -> "Cancelamento salvo no aparelho. Sincronize para liberar a sala no servidor."
+      completed && complete?.state == "SYNCED" && pending == 0 ->
+        "Inventário concluído e sincronizado. A sala foi liberada."
+      completed && inventory.optString("status") == "CLOSED" && pending == 0 ->
+        "Inventário concluído no servidor."
+      completed ->
+        "Conclusão salva no aparelho. Sincronize para concluir no servidor e liberar a sala."
+      inventory.optString("status") == "CLOSED" -> "Inventário encerrado no servidor."
+      open && progress.canComplete ->
+        if (progress.initial) "Leia os bens da sala e toque em Concluir inventário ao terminar."
+        else "Todos os bens esperados têm resultado. Leia bens extras, se houver, e conclua."
+      pending == 0 -> "Tudo o que foi salvo está sincronizado."
+      else -> "$pending envios pendentes. Os resultados locais estão preservados."
     }
-    Text(
-      when {
-        cancelled && cancel?.state == "SYNCED" -> "Cancelamento sincronizado. A sala foi liberada."
-        cancelled && inventory.optString("status") == "CANCELLED" ->
-          "Inventário cancelado no servidor."
-        cancelled -> "Cancelamento salvo no aparelho. Sincronize para liberar a sala no servidor."
-        completed && complete?.state == "SYNCED" && pending == 0 ->
-          "Inventário concluído e sincronizado. A sala foi liberada."
-        completed && inventory.optString("status") == "CLOSED" && pending == 0 ->
-          "Inventário concluído no servidor."
-        completed ->
-          "Conclusão salva no aparelho. Sincronize os dados para concluir no servidor e liberar a sala."
-        inventory.optString("status") == "CLOSED" -> "Inventário encerrado no servidor."
-        open && progress.canComplete ->
-          if (progress.initial)
-            "Quando terminar de ler os bens da sala, toque em Concluir inventário."
-          else "Todos os bens esperados têm resultado. Leia bens extras, se houver, e conclua."
-        pending == 0 -> "Todos os resultados salvos até agora estão sincronizados."
-        else -> "$pending envios pendentes. Os resultados locais estão preservados."
-      },
-      style = MaterialTheme.typography.bodyMedium,
-    )
-    operations
-      .filter { it.state !in listOf("SYNCED", "DISCARDED") && it.error.isNotBlank() }
-      .take(3)
-      .forEach { Text("${it.label}: ${it.error}", color = MaterialTheme.colorScheme.error) }
-    Button(onClick = onSync, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-      Text("Sincronizar dados")
-    }
-    if (!cancelled && !completed && open) {
-      Button(
-        onClick = onComplete,
-        enabled = canManage && !busy && progress.canComplete,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Text("Concluir inventário")
+  OutlinedCard(Modifier.fillMaxWidth()) {
+    Column(
+      Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 12.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+          Text(
+            locationName,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            if (progress.initial) "Inventário inicial · ${progress.added.size} registrados"
+            else
+              "${progress.recorded} de ${progress.total} registrados · faltam ${progress.remaining.size}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        if (pending > 0) TextButton(onClick = onSync, enabled = !busy) { Text("Enviar ($pending)") }
+        Box {
+          IconButton(onClick = { menu = true }) {
+            Icon(Icons.Filled.MoreVert, contentDescription = "Opções do inventário")
+          }
+          DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+              text = { Text("Sincronizar dados") },
+              enabled = !busy,
+              onClick = {
+                menu = false
+                onSync()
+              },
+            )
+            DropdownMenuItem(
+              text = { Text("Trocar de sala / inventário") },
+              enabled = !busy,
+              onClick = {
+                menu = false
+                onNext()
+              },
+            )
+            if (active)
+              DropdownMenuItem(
+                text = { Text("Cancelar inventário", color = MaterialTheme.colorScheme.error) },
+                enabled = canManage && !busy,
+                onClick = {
+                  menu = false
+                  onCancel()
+                },
+              )
+          }
+        }
       }
-      if (!progress.canComplete)
-        Text(
-          "Para concluir, registre os ${progress.remaining.size} bens que faltam (leitura ou Não encontrei).",
-          style = MaterialTheme.typography.bodySmall,
-        )
-    }
-    if (!cancelled && !completed && open) {
-      OutlinedButton(
-        onClick = onCancel,
-        enabled = canManage && !busy,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Text("Cancelar inventário")
-      }
-    }
-    if (cancelled || completed || !open) {
-      OutlinedButton(onClick = onNext, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-        Text("Escolher outro inventário / localização")
+      Column(Modifier.padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!progress.initial)
+          LinearProgressIndicator(
+            progress = { progress.fraction },
+            modifier = Modifier.fillMaxWidth(),
+          )
+        if (!compact) {
+          if (!progress.initial)
+            Text(
+              "${progress.found.size} encontrados · ${progress.notFound.size} não encontrados" +
+                if (progress.added.isNotEmpty()) " · ${progress.added.size} extras" else "",
+              style = MaterialTheme.typography.bodySmall,
+            )
+          Text(status, style = MaterialTheme.typography.bodyMedium)
+          operations
+            .filter { it.state !in listOf("SYNCED", "DISCARDED") && it.error.isNotBlank() }
+            .take(3)
+            .forEach {
+              Text(
+                "${it.label}: ${it.error}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+              )
+            }
+          if (active && progress.canComplete)
+            Button(
+              onClick = onComplete,
+              enabled = canManage && !busy,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text("Concluir inventário")
+            }
+          if (!active)
+            OutlinedButton(onClick = onNext, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+              Text("Escolher outro inventário / localização")
+            }
+        }
       }
     }
   }

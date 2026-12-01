@@ -46,3 +46,4 @@ producao/
 
 # Copias de seguranca do reset: contem banco, fotos e senhas.
 reset-backups
+.capturas/

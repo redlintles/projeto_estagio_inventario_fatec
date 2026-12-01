@@ -31,9 +31,9 @@ O dashboard usa `/api` pelo proxy na mesma origem, portanto não exige uma lista
 ## Preparar e coletar
 
 1. No portal, cadastre localizações, importe bens e atribua permissões à conta de coleta: `assets.view`, `inventories.view`, `inventories.manage` e `photos.upload` quando houver fotos; inclua consultas de localizações/unidades.
-2. No app, configure a API e use **Testar conexão com servidor**. O teste consulta `/health`; login e autorização são verificados ao entrar.
+2. No app, abra **Configurações** (engrenagem no topo), informe a API, use **Testar conexão** e toque em **Salvar**. O teste consulta `/health`; login e autorização são verificados ao entrar.
 3. Entre e expanda **Atualizar base e sincronizar**. Atualize a base antes de sair para coleta. Selecione a localização e o inventário aberto ou prepare um novo online.
-4. Toque em **Ler com câmera**. A prévia ocupa a tela inteira. Autorize a câmera, enquadre a etiqueta e aguarde. A leitura fecha o leitor e apresenta o resultado; **Fechar câmera / digitar código** ou Voltar cancela a câmera. A câmera só fica ativa enquanto esse leitor está aberto.
+4. Toque em **Câmera**, na barra inferior da tela de leitura. A prévia ocupa a tela inteira. Autorize a câmera, enquadre a etiqueta e aguarde. A leitura fecha o leitor e apresenta o resultado; **Fechar câmera / digitar código** ou Voltar cancela a câmera. A câmera só fica ativa enquanto esse leitor está aberto.
 5. Revise patrimônio e descrição, registre condição/divergência e foto, e confirme. Digitação manual continua disponível. Códigos compartilhados exigem identificar o patrimônio correto.
 6. Consulte **Pendências**, sincronize e confira o resultado no portal. Fechar o leitor não registra conferência. O botão de leitura do inventário só é habilitado depois de selecionar um inventário.
 
